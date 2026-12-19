@@ -29,23 +29,31 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def read_metrics(path: Path) -> tuple[list[dict], list[dict], list[dict]]:
     """Returns every header block (one per training session in the run), the
-    logged training records, and the validation records."""
-    headers, train_recs, val_recs = [], [], []
+    logged training records, and the validation records.
+
+    A header with no records after it is an aborted launch (e.g. bad arguments
+    rejected before the first step). Those are dropped instead of being listed
+    as a session that never happened."""
+    sessions: list[dict] = []
+    train_recs, val_recs = [], []
     for line in path.read_text().splitlines():
         line = line.strip()
         if not line:
             continue
         if line.startswith("#"):
-            h = {}
+            h = {"rows": 0}
             for part in line[1:].split():
                 if "=" in part:
                     k, v = part.split("=", 1)
                     h[k] = v
-            if h:
-                headers.append(h)
+            if len(h) > 1:
+                sessions.append(h)
             continue
         rec = json.loads(line)
+        if sessions:
+            sessions[-1]["rows"] += 1
         (val_recs if "val_loss" in rec else train_recs).append(rec)
+    headers = [h for h in sessions if h["rows"] > 0]
     return headers, train_recs, val_recs
 
 
@@ -226,6 +234,70 @@ def main() -> int:
         lines.append("```text")
         lines.append(text[:2000])
         lines.append("```\n")
+
+    cog = run / "cognition.json"
+    if cog.exists():
+        c = json.loads(cog.read_text())
+        lines.append("\n## Cognitive modules (phase 8, measured)\n")
+        lines.append("These are experiments on mechanisms, not claims about reasoning. "
+                     "Each row comes from `lumen cognition`, which compares a retrieved "
+                     "context against a *random-context control* and against the model's "
+                     "ordinary local context.\n")
+        ret = c["retrieval"]
+        lines.append(f"Retrieval: {ret['memory']} passages of {ret['chunk']} tokens; "
+                     f"{ret['trials']} trials; target window {ret['window']} tokens.\n")
+        lines.append("| retriever | self-retrieval top-1 | loss, local text | loss, random ctx | "
+                     "loss, retrieved ctx | delta (rand − retr) |")
+        lines.append("|---|---|---|---|---|---|")
+        for name, label in (("dense", "dense (mean-pooled embeddings)"), ("bm25", "BM25 lexical")):
+            d = ret[name]
+            lines.append(f"| {label} | {100 * d['self_top1']:.0f}% | {d['loss_local']:.4f} | "
+                         f"{d['loss_random']:.4f} | {d['loss_retrieved']:.4f} | "
+                         f"{d['delta']:+.4f} ± {d['stderr']:.4f} |")
+        lines.append("")
+        lines.append("Reading: retrieval accuracy rose from "
+                     f"{100 * ret['dense']['self_top1']:.0f}% to {100 * ret['bm25']['self_top1']:.0f}% "
+                     "with BM25, and the loss barely moved. Both retrieved contexts are worse "
+                     "than the real preceding text, so at this model scale the bottleneck is the "
+                     "model's ability to use extra context, not the retriever. That is a negative "
+                     "result and it is reported as one.\n")
+
+        cal = c["calibration"]
+        lines.append("Calibration and self-evaluation "
+                     f"({cal['predictions']} held-out predictions):\n")
+        lines.append("| metric | value |\n|---|---|")
+        lines.append(f"| top-1 accuracy | {cal['accuracy']:.3f} |")
+        lines.append(f"| mean confidence | {cal['mean_confidence']:.3f} |")
+        lines.append(f"| expected calibration error (T=1) | {cal['ece']:.3f} |")
+        lines.append(f"| fitted temperature | {cal['temperature']:.2f} |")
+        lines.append(f"| ECE after temperature scaling | {cal['ece_scaled']:.3f} |")
+        lines.append(f"| AUROC (confidence predicts correctness) | {cal['auroc']:.3f} |")
+        lines.append(f"| mean predictive entropy | {cal['mean_entropy']:.3f} nats |")
+        lines.append("")
+        lines.append(f"Knowledge graph: {c['kg']['seeded']} seeded facts produced "
+                     f"{c['kg']['derived']} additional facts by transitive closure — derived by "
+                     "the rule engine, with no model involved.\n")
+
+    bench_file = run / "bench.json"
+    if bench_file.exists():
+        b = json.loads(bench_file.read_text())
+        lines.append("\n## Inference speed (measured, same machine)\n")
+        lines.append("| path | time | throughput |")
+        lines.append("|---|---|---|")
+        lines.append(f"| naive generation — re-encode the window per token | "
+                     f"{b['gen_naive_ms']:.2f} ms | {b['gen_naive_tok_per_s']:.1f} tok/s |")
+        lines.append(f"| KV-cached generation (same model, same prompt) | {b['gen_cached_ms']:.2f} ms | "
+                     f"**{b['gen_cached_tok_per_s']:.1f} tok/s** |")
+        lines.append("")
+        lines.append(f"Speed-up **×{b['gen_speedup']:.2f}** for {b['gen_tokens']} new tokens, "
+                     "measured with `lumen bench --json-out`. The cache is exact inside the "
+                     "context window (cached vs full-sequence logits differ by 7.45e-08) and the "
+                     "generated tokens are identical to the naive path. Past `block_size` the "
+                     "keys must be recomputed because positions are learned absolute, so the "
+                     "speed-up applies within a window; RoPE is the fix and is not implemented.\n")
+        lines.append(f"Engine: matmul {b['matmul_size']}³ in {b['matmul_ms']:.2f} ms "
+                     f"({b['gflops']:.2f} GFLOP/s); micro forward {b['micro_forward_ms']:.2f} ms; "
+                     f"training {b['micro_train_tok_per_s']:.0f} tok/s.\n")
 
     quant = run / "quantize.json"
     if quant.exists():

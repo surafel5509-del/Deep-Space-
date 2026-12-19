@@ -2,6 +2,8 @@
 #include "lumen/serialize.h"
 
 #include <cstring>
+#include <cstdint>
+#include <cstdio>
 #include <fstream>
 #include <unordered_map>
 #include <vector>
@@ -224,6 +226,88 @@ CheckpointInfo inspect_checkpoint(const std::string& path) {
   const u8 has_opt = r.pod<u8>();
   info.has_optimizer = has_opt != 0;
   return info;
+}
+
+namespace {
+std::string slurp(const std::string& path) {
+  std::ifstream in(path, std::ios::binary | std::ios::ate);
+  LUMEN_CHECK(in.good(), "cannot read " + path);
+  const std::streamsize n = in.tellg();
+  in.seekg(0);
+  std::string buf(static_cast<size_t>(n), '\0');
+  if (n > 0) in.read(&buf[0], n);
+  return buf;
+}
+void write_u32(std::ofstream& out, std::uint32_t v) {
+  const unsigned char b[4] = {static_cast<unsigned char>(v & 0xff),
+                              static_cast<unsigned char>((v >> 8) & 0xff),
+                              static_cast<unsigned char>((v >> 16) & 0xff),
+                              static_cast<unsigned char>((v >> 24) & 0xff)};
+  out.write(reinterpret_cast<const char*>(b), 4);
+}
+// magic(8) + version(4) + tok_len(4) + ckpt_len(4) + cfg_len(4)
+constexpr size_t kPackageHeader = 24;
+std::uint32_t read_u32(const std::string& blob, size_t off) {
+  return static_cast<std::uint32_t>(static_cast<unsigned char>(blob[off])) |
+         (static_cast<std::uint32_t>(static_cast<unsigned char>(blob[off + 1])) << 8) |
+         (static_cast<std::uint32_t>(static_cast<unsigned char>(blob[off + 2])) << 16) |
+         (static_cast<std::uint32_t>(static_cast<unsigned char>(blob[off + 3])) << 24);
+}
+}  // namespace
+
+void save_package(const std::string& path, LumenLiteModel& model, const Adam* optimizer,
+                  const TrainState& state, const ByteBpeTokenizer& tok) {
+  const std::string tmp_ckpt = path + ".ckpt.tmp";
+  const std::string tmp_tok = path + ".tok.tmp";
+  save_checkpoint(tmp_ckpt, model, optimizer, state);
+  tok.save(tmp_tok);
+  const std::string tok_bytes = slurp(tmp_tok);
+  const std::string ckpt_bytes = slurp(tmp_ckpt);
+  const std::string cfg_bytes = model.cfg.to_string();
+  std::remove(tmp_ckpt.c_str());
+  std::remove(tmp_tok.c_str());
+
+  std::ofstream out(path, std::ios::binary | std::ios::trunc);
+  LUMEN_CHECK(out.good(), "cannot open " + path + " for writing");
+  out.write("LUMENPKG", 8);
+  write_u32(out, 1);
+  write_u32(out, static_cast<std::uint32_t>(tok_bytes.size()));
+  write_u32(out, static_cast<std::uint32_t>(ckpt_bytes.size()));
+  write_u32(out, static_cast<std::uint32_t>(cfg_bytes.size()));
+  out.write(tok_bytes.data(), static_cast<std::streamsize>(tok_bytes.size()));
+  out.write(ckpt_bytes.data(), static_cast<std::streamsize>(ckpt_bytes.size()));
+  out.write(cfg_bytes.data(), static_cast<std::streamsize>(cfg_bytes.size()));
+  LUMEN_CHECK(out.good(), "write failed for " + path);
+}
+
+std::unique_ptr<LumenLiteModel> load_package(const std::string& path, LumenLiteConfig* cfg_out,
+                                             TrainState* state_out, Adam* optimizer_out,
+                                             ByteBpeTokenizer* tok_out) {
+  const std::string blob = slurp(path);
+  LUMEN_CHECK(blob.size() > kPackageHeader && blob.compare(0, 8, "LUMENPKG") == 0,
+              "not a lumen package");
+  LUMEN_CHECK(read_u32(blob, 8) == 1, "unsupported package version");
+  const size_t tok_len = read_u32(blob, 12);
+  const size_t ckpt_len = read_u32(blob, 16);
+  const size_t cfg_len = read_u32(blob, 20);
+  LUMEN_CHECK(kPackageHeader + tok_len + ckpt_len + cfg_len <= blob.size(),
+              "truncated lumen package");
+
+  const std::string tmp_ckpt = path + ".ckpt.tmp";
+  const std::string tmp_tok = path + ".tok.tmp";
+  {
+    std::ofstream t(tmp_tok, std::ios::binary | std::ios::trunc);
+    t.write(blob.data() + kPackageHeader, static_cast<std::streamsize>(tok_len));
+  }
+  {
+    std::ofstream c(tmp_ckpt, std::ios::binary | std::ios::trunc);
+    c.write(blob.data() + kPackageHeader + tok_len, static_cast<std::streamsize>(ckpt_len));
+  }
+  auto model = load_checkpoint(tmp_ckpt, cfg_out, state_out, optimizer_out);
+  if (tok_out) tok_out->load(tmp_tok);
+  std::remove(tmp_ckpt.c_str());
+  std::remove(tmp_tok.c_str());
+  return model;
 }
 
 }  // namespace lumen

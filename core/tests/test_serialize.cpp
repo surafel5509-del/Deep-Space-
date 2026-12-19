@@ -2,6 +2,7 @@
 // Checkpoint integrity: exact round-trip, optimizer-state recovery, and the
 // refusal to load a checkpoint into a mismatched architecture.
 #include <cmath>
+#include <cstdio>
 #include <filesystem>
 
 #include "lumen/serialize.h"
@@ -137,6 +138,63 @@ TEST(checkpoint_rejects_bad_magic) {
   try {
     LumenLiteConfig cfg;
     load_checkpoint(path, &cfg, nullptr, nullptr);
+  } catch (const LumenError&) {
+    threw = true;
+  }
+  CHECK(threw);
+  std::filesystem::remove(path);
+}
+
+// Portable package: one file that carries the tokenizer, the weights and the
+// config, so a model can leave the device without sidecars. The round-trip must
+// be bit-exact in logit space, not merely "loads without throwing".
+TEST(package_roundtrip_preserves_logits) {
+  Pcg32 rng(5, 1);
+  LumenLiteModel model(tiny_cfg(), rng);
+  Adam opt(AdamConfig{});
+  TrainState st;
+  st.step = 17;
+  st.tokens_seen = 1234;
+  ByteBpeTokenizer tok;
+  // Byte-level BPE always keeps 256 byte tokens, so the vocabulary must exceed them.
+  tok.train(std::string(2000, 'a') + std::string(2000, 'b'), 260);
+
+  const std::vector<int> ids{3, 5, 9, 1};  // tiny_cfg has block_size 4
+  const Tensor before = model.forward_ids(ids, 1, static_cast<int>(ids.size()));
+  const std::vector<float> logits_before = before.data;
+
+  const std::string path = "test_pkg.lumenpkg";
+  save_package(path, model, &opt, st, tok);
+
+  LumenLiteConfig cfg2;
+  TrainState st2;
+  ByteBpeTokenizer tok2;
+  auto loaded = load_package(path, &cfg2, &st2, nullptr, &tok2);
+  CHECK(loaded != nullptr);
+  CHECK(cfg2.d_model == tiny_cfg().d_model);
+  CHECK(cfg2.n_layers == tiny_cfg().n_layers);
+  CHECK(st2.step == 17);
+  CHECK(st2.tokens_seen == 1234);
+  CHECK(tok2.vocab_size() == tok.vocab_size());
+
+  const Tensor after = loaded->forward_ids(ids, 1, static_cast<int>(ids.size()));
+  CHECK(logits_before.size() == after.data.size());
+  double max_diff = 0.0;
+  for (size_t i = 0; i < logits_before.size(); ++i)
+    max_diff = std::max(max_diff, std::abs(static_cast<double>(logits_before[i] - after.data[i])));
+  CHECK(max_diff < 1e-6);
+  std::printf("      package round-trip: max |dlogit| = %.3e over %zu logits\n", max_diff,
+              logits_before.size());
+  std::filesystem::remove(path);
+}
+
+TEST(package_rejects_foreign_file) {
+  const std::string path = "test_pkg_bad.lumenpkg";
+  write_file(path, std::string("this is definitely not a lumen package"));
+  bool threw = false;
+  try {
+    LumenLiteConfig cfg;
+    load_package(path, &cfg, nullptr, nullptr, nullptr);
   } catch (const LumenError&) {
     threw = true;
   }

@@ -131,6 +131,24 @@ class LumenSession(private val config: LumenConfig, seed: Long = 1337L) : AutoCl
     fun save(file: File): Boolean = NativeEngine.save(handle, file.absolutePath)
     fun load(file: File): Boolean = NativeEngine.load(handle, file.absolutePath)
 
+    /**
+     * Weight-only quantisation. The weights are replaced by their dequantised
+     * reconstruction, so [validate] afterwards measures the real accuracy cost.
+     * Returns null if the native call failed.
+     */
+    fun quantize(bits: Int = 8): QuantReport? = NativeEngine.quantize(handle, bits)?.let {
+        QuantReport(
+            matrices = it[0].toInt(), meanRelError = it[1], maxRelError = it[2],
+            f32Mb = it[3], int8Mb = it[4],
+        )
+    }
+
+    /** Single-file, self-contained model package. Returns bytes written or -1. */
+    fun exportPackage(file: File): Long = NativeEngine.exportModel(handle, file.absolutePath)
+
+    /** Loads a package produced by [exportPackage] on any device. */
+    fun importPackage(file: File): Boolean = NativeEngine.importModel(handle, file.absolutePath)
+
     fun bench(matmulSize: Int = 128, iters: Int = 3): BenchResult? =
         NativeEngine.bench(handle, matmulSize, iters)?.let {
             BenchResult(
@@ -152,6 +170,14 @@ data class CorpusStats(
     val valTokens: Int,
     val vocabSize: Int,
     val bytesPerToken: Double,
+)
+
+data class QuantReport(
+    val matrices: Int,
+    val meanRelError: Double,
+    val maxRelError: Double,
+    val f32Mb: Double,
+    val int8Mb: Double,
 )
 
 data class BenchResult(

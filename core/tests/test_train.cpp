@@ -2,6 +2,7 @@
 // End-to-end training behaviour: the model must actually learn, reproducibly,
 // and must survive an interrupt/resume cycle without losing progress.
 #include <cmath>
+#include <filesystem>
 
 #include "lumen/dataset.h"
 #include "lumen/trainer.h"
@@ -63,6 +64,7 @@ TEST(training_reduces_loss_on_a_structured_task) {
   CHECK(r.last_loss < 0.5 * r.first_loss);
   CHECK(r.last_loss < 1.0);  // ~log(8)=2.08 at the start
   CHECK(r.tokens == static_cast<i64>(120) * 8 * 16);
+  std::filesystem::remove_all("test_run_tmp");  // leave the tree as we found it
 }
 
 TEST(training_is_reproducible_for_a_fixed_seed) {
@@ -89,6 +91,8 @@ TEST(training_is_reproducible_for_a_fixed_seed) {
   const double b = run_once("test_repro_b");
   CHECK_NEAR(a, b, 1e-6);
   std::printf("      seed 123 -> %.8f twice\n", a);
+  std::filesystem::remove_all("test_repro_a");
+  std::filesystem::remove_all("test_repro_b");
 }
 
 TEST(training_resumes_from_checkpoint) {
@@ -123,6 +127,7 @@ TEST(training_resumes_from_checkpoint) {
   CHECK(r2.steps_run == 60);
   CHECK(r2.tokens > static_cast<i64>(40) * 4 * 16);
   std::printf("      resumed at 40 (loss %.4f) -> 60 (loss %.4f)\n", loss_at_40, r2.last_loss);
+  std::filesystem::remove_all("test_resume_tmp");
 }
 
 TEST(generation_produces_valid_token_ids) {

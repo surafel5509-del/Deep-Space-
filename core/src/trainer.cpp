@@ -98,6 +98,14 @@ double Trainer::evaluate(const TokenDataset& ds, int max_batches) {
 }
 
 TrainResult Trainer::run(const TokenDataset& train, const TokenDataset& val) {
+  // Validate before touching the metrics file. An aborted run used to leave a
+  // header with no data behind it, which reads like a real session in reports.
+  LUMEN_CHECK(tc_.seq_len > 0, "seq_len must be positive");
+  LUMEN_CHECK(tc_.seq_len <= model_->cfg.block_size,
+              "seq_len exceeds the model's block_size (context length)");
+  LUMEN_CHECK(tc_.batch_size > 0, "batch_size must be positive");
+  LUMEN_CHECK(tc_.steps > 0, "steps must be positive");
+
   TrainResult res;
   res.metrics_path = metrics_path_;
   // Header line documenting the run's hyper-parameters.

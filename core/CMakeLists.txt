@@ -29,6 +29,7 @@ add_library(lumen STATIC
   src/trainer.cpp
   src/bench.cpp
   src/inference.cpp
+  src/cognition.cpp
 )
 target_include_directories(lumen PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 

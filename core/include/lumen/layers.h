@@ -117,6 +117,33 @@ class Gelu : public Module {
 };
 
 // ---------------------------------------------------------------------------
+// Incremental decoding cache.
+//
+// One K and one V buffer per layer, each [capacity, d_model], holding the
+// head-concatenated projections for the positions decoded so far. Caching turns
+// generation from O(T^2) attention work per token into O(T): the new query is
+// compared against the cached keys instead of recomputing every key.
+struct KvCache {
+  int capacity = 0;
+  int len = 0;  // positions decoded so far
+  std::vector<Tensor> k, v;
+  void reset() { len = 0; }
+};
+
+struct LumenLiteConfig;  // fwd
+void init_kv_cache(KvCache& cache, const LumenLiteConfig& cfg, int capacity);
+// NOTE (design constraint, learned the hard way):
+// A KV cache cannot be *slid* when the model uses learned absolute position
+// embeddings. Shifting rows down by one changes each token's position, so its
+// cached K/V (computed with pos_emb[p]) no longer matches what a recomputation
+// would produce with pos_emb[p-1]. Measured: logits diverge immediately after
+// the first shift, and greedy output diverges one token later.
+// Sliding therefore requires relative position encodings (RoPE/ALiBi), which is
+// the documented roadmap item; until then generation beyond `block_size` falls
+// back to the re-indexing path, which is exactly what the uncached generator
+// does.
+
+// ---------------------------------------------------------------------------
 // Multi-head self-attention. x: [B*T, D] -> y: [B*T, D].
 // Attention(Q,K,V) = softmax(Q K^T / sqrt(d_k)) V, computed per head and
 // concatenated; then projected by Wo.
@@ -131,6 +158,12 @@ class MultiHeadAttention : public Module {
   Tensor forward(const Tensor& x, int seq_len = 0) override;
   Tensor backward(const Tensor& dy) override;
   std::vector<Param> params() override;
+
+  // Inference-only path: attends one new position against the cache. Writes the
+  // new key/value at row `pos`. No backward is supported here (it is not used
+  // during training), and by construction it can only see positions <= pos, so
+  // the causal mask is implicit.
+  Tensor forward_cached_1(const Tensor& x, int pos, Tensor& k_cache, Tensor& v_cache);
 
   Dense wq, wk, wv, wo;
 
@@ -150,6 +183,7 @@ class TransformerBlock : public Module {
  public:
   TransformerBlock(int d_model, int n_heads, int mlp_mult, float dropout, Pcg32& rng);
   Tensor forward(const Tensor& x, int seq_len = 0) override;
+  Tensor forward_cached_1(const Tensor& x, int pos, Tensor& k_cache, Tensor& v_cache);
   Tensor backward(const Tensor& dy) override;
   std::vector<Param> params() override;
   void set_training(bool t) override;
@@ -205,6 +239,14 @@ class LumenLiteModel : public Module {
   // Greedy / temperature sampling helper (see inference.cpp).
   std::vector<int> generate(const std::vector<int>& prompt, int max_new_tokens,
                             float temperature, int top_k, Pcg32& rng);
+
+  // --- KV-cached decoding (single sequence) -------------------------------
+  // `pos` must be < block_size and equal to cache.len.
+  Tensor forward_token(int token_id, int pos, KvCache& cache);
+  // Mathematically equivalent to generate(), but O(T) attention work per token
+  // instead of O(T^2). Verified against generate() in test_kv_cache.cpp.
+  std::vector<int> generate_cached(const std::vector<int>& prompt, int max_new_tokens,
+                                   float temperature, int top_k, Pcg32& rng);
 
   LumenLiteConfig cfg;
   Embedding tok_emb;

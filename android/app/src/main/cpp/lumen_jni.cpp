@@ -17,6 +17,9 @@
 
 #include <cmath>
 #include <cstdio>
+#include <cstdint>
+#include <fstream>
+#include <cstdio>
 #include <memory>
 #include <string>
 #include <vector>
@@ -25,6 +28,7 @@
 #include "lumen/dataset.h"
 #include "lumen/layers.h"
 #include "lumen/optim.h"
+#include "lumen/quantize.h"
 #include "lumen/serialize.h"
 #include "lumen/tokenizer.h"
 #include "lumen/trainer.h"
@@ -267,6 +271,59 @@ Java_ai_lumen_app_engine_NativeEngine_load(JNIEnv* env, jclass, jlong h, jstring
     return JNI_TRUE;
   } catch (const std::exception& e) {
     LOGE("load failed: %s", e.what());
+    return JNI_FALSE;
+  }
+}
+
+// ------------------------------------------------------------ quantisation
+// Post-training weight quantisation. Returns {matrices, mean rel error, max rel
+// error}. The weights are replaced by their dequantised reconstruction, so the
+// caller can immediately re-validate and measure the real accuracy cost.
+JNIEXPORT jdoubleArray JNICALL
+Java_ai_lumen_app_engine_NativeEngine_quantize(JNIEnv* env, jclass, jlong h, jint bits) {
+  auto* s = session(h);
+  if (!s || !s->model) return nullptr;
+  const ModelQuantReport r = quantize_model_inplace(*s->model, bits);
+  std::vector<double> out{static_cast<double>(r.matrices), r.mean_rel_frobenius,
+                          r.max_rel_frobenius, r.f32_weight_mb, r.int8_weight_mb};
+  return to_jdouble_array(env, out);
+}
+
+// ---------------------------------------------------------- package export
+// The container format lives in the core library (serialize.h) where it is
+// unit-tested for bit-exact round-trips; the JNI layer only moves bytes.
+JNIEXPORT jlong JNICALL
+Java_ai_lumen_app_engine_NativeEngine_exportModel(JNIEnv* env, jclass, jlong h, jstring path) {
+  auto* s = session(h);
+  if (!s || !s->model) return -1;
+  try {
+    const std::string p = jstr(env, path);
+    save_package(p, *s->model, s->opt.get(), s->state, s->tokenizer);
+    std::ifstream in(p, std::ios::binary | std::ios::ate);
+    if (!in.good()) return -1;
+    return static_cast<jlong>(in.tellg());
+  } catch (const std::exception& e) {
+    LOGE("export failed: %s", e.what());
+    return -1;
+  }
+}
+
+JNIEXPORT jboolean JNICALL
+Java_ai_lumen_app_engine_NativeEngine_importModel(JNIEnv* env, jclass, jlong h, jstring path) {
+  auto* s = session(h);
+  if (!s) return JNI_FALSE;
+  try {
+    LumenLiteConfig cfg;
+    TrainState st;
+    ByteBpeTokenizer tok;
+    auto model = load_package(jstr(env, path), &cfg, &st, s->opt.get(), &tok);
+    s->model = std::move(model);
+    s->cfg = cfg;
+    s->state = st;
+    s->tokenizer = std::move(tok);
+    return JNI_TRUE;
+  } catch (const std::exception& e) {
+    LOGE("import failed: %s", e.what());
     return JNI_FALSE;
   }
 }

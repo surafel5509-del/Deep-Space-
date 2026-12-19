@@ -101,6 +101,30 @@ BenchRow bench_train_step(LumenLiteModel& model, Adam& opt, int batch, int seq, 
   return r;
 }
 
+BenchRow bench_generate(LumenLiteModel& model, int new_tokens, bool use_cache, int iters) {
+  const std::vector<int> prompt{1, 2, 3, 4};
+  model.set_training(false);
+  // Warm-up (also allocates the cache inside the timed region on purpose: the
+  // allocation is part of the real cost, but it happens only once per session).
+  Pcg32 warm(3, 9);
+  if (use_cache) model.generate_cached(prompt, new_tokens, 0.8f, 40, warm);
+  else model.generate(prompt, new_tokens, 0.8f, 40, warm);
+
+  const double t0 = now_ms();
+  for (int i = 0; i < iters; ++i) {
+    Pcg32 rng(static_cast<u64>(100 + i), 9);
+    if (use_cache) model.generate_cached(prompt, new_tokens, 0.8f, 40, rng);
+    else model.generate(prompt, new_tokens, 0.8f, 40, rng);
+  }
+  const double t1 = now_ms();
+  BenchRow r;
+  r.name = std::string(use_cache ? "generate cached" : "generate naive") + " " +
+           std::to_string(new_tokens) + " tok";
+  r.ms = (t1 - t0) / iters;
+  r.extra = static_cast<double>(new_tokens) * iters / ((t1 - t0) / 1e3);
+  return r;
+}
+
 double training_memory_mb(i64 num_params) {
   // weights + grads + Adam m + Adam v, all float32
   const double bytes = static_cast<double>(num_params) * 4.0 * 4.0;

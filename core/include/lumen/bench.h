@@ -35,4 +35,8 @@ BenchRow bench_train_step(LumenLiteModel& model, Adam& opt, int batch, int seq, 
 // Parameter memory footprint in MiB for weights + gradients + Adam moments.
 double training_memory_mb(i64 num_params);
 
+// Generation throughput. `use_cache=false` measures the reference path
+// (re-encode the whole window per token), `true` the KV-cached path.
+BenchRow bench_generate(LumenLiteModel& model, int new_tokens, bool use_cache, int iters);
+
 }  // namespace lumen

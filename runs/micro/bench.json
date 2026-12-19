@@ -1,0 +1,13 @@
+{
+  "matmul_size": 128,
+  "matmul_ms": 1.071891,
+  "gflops": 3.912996,
+  "micro_forward_ms": 4.540179,
+  "micro_train_tok_per_s": 3008.720164,
+  "gen_tokens": 48,
+  "gen_naive_ms": 186.041945,
+  "gen_cached_ms": 7.798356,
+  "gen_naive_tok_per_s": 258.006334,
+  "gen_cached_tok_per_s": 6155.143469,
+  "gen_speedup": 23.856560
+}

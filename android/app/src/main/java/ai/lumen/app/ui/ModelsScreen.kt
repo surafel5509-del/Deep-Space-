@@ -1,13 +1,16 @@
 package ai.lumen.app.ui
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -41,6 +44,8 @@ fun ModelsScreen(modifier: Modifier = Modifier) {
     val scope = rememberCoroutineScope()
     var bench by remember { mutableStateOf<BenchResult?>(null) }
     var busy by remember { mutableStateOf(false) }
+    var selected by remember { mutableStateOf<File?>(null) }
+    var note by remember { mutableStateOf("") }
 
     val experiments = remember { store.recentExperiments() }
     val files = remember {
@@ -87,7 +92,11 @@ fun ModelsScreen(modifier: Modifier = Modifier) {
         }
         LazyColumn(modifier = Modifier.weight(0.45f)) {
             items(files) { f ->
-                Column(modifier = Modifier.padding(vertical = 4.dp)) {
+                Column(
+                    modifier = Modifier
+                        .padding(vertical = 4.dp)
+                        .clickable { selected = f },
+                ) {
                     Text(f.name, style = MaterialTheme.typography.bodyMedium)
                     Text(
                         "%.2f MiB · %s".format(f.length() / 1048576.0, fmt.format(Date(f.lastModified()))),
@@ -95,6 +104,63 @@ fun ModelsScreen(modifier: Modifier = Modifier) {
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+            }
+        }
+
+        // Post-training actions on the selected checkpoint. Quantisation and
+        // packaging both run on the native model, off the main thread.
+        selected?.let { file ->
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    enabled = !busy,
+                    onClick = {
+                        busy = true
+                        note = ""
+                        scope.launch {
+                            val report = withContext(Dispatchers.Default) {
+                                val session = LumenSession(LumenConfig())
+                                try {
+                                    if (session.load(file)) session.quantize(8) else null
+                                } finally {
+                                    session.close()
+                                }
+                            }
+                            note = report?.let {
+                                "8-bit: %.5f mean relative weight error · %.2f → %.2f MiB".format(
+                                    it.meanRelError, it.f32Mb, it.int8Mb,
+                                )
+                            } ?: "quantisation failed (is this a LUMEN checkpoint?)"
+                            busy = false
+                        }
+                    },
+                ) { Text("Quantise 8-bit") }
+
+                OutlinedButton(
+                    enabled = !busy,
+                    onClick = {
+                        busy = true
+                        val out = File(context.filesDir, file.nameWithoutExtension + ".lumenpkg")
+                        scope.launch {
+                            val bytes = withContext(Dispatchers.Default) {
+                                val session = LumenSession(LumenConfig())
+                                try {
+                                    if (session.load(file)) session.exportPackage(out) else -1L
+                                } finally {
+                                    session.close()
+                                }
+                            }
+                            note = if (bytes > 0) {
+                                "exported ${out.name} (%.2f MiB, single file)".format(bytes / 1048576.0)
+                            } else {
+                                "export failed"
+                            }
+                            busy = false
+                        }
+                    },
+                ) { Text("Export package") }
+            }
+            if (note.isNotEmpty()) {
+                Text(note, style = MaterialTheme.typography.bodySmall)
             }
         }
 

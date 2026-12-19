@@ -1,7 +1,7 @@
 # Testing and validation
 
-The suite is a single dependency-free binary (`build/tests/lumen_tests`) — 64 tests,
-~1050 assertions — plus a small pytest suite that checks the NumPy reference and its
+The suite is a single dependency-free binary (`build/tests/lumen_tests`) — **86 tests,
+1,113 assertions** — plus a small pytest suite that checks the NumPy reference and its
 agreement with the C++ engine.
 
 ```bash
@@ -72,6 +72,30 @@ Bitwise checkpoint round-trip, Adam-moment recovery, metadata inspection, reject
 wrong architecture and bad magic; quantisation error bounded by half a step, zero rows
 preserved, error monotone in bit width, and int8 matmul within 1% of the float path.
 
+The portable `.lumenpkg` container (`package_roundtrip_preserves_logits`,
+`package_rejects_foreign_file`) is held to the same standard as the checkpoint: the
+re-loaded model must reproduce the original logits **exactly** (measured max |Δlogit| =
+0.000e+00), and a foreign file must be rejected rather than parsed as garbage.
+
+### Incremental inference (KV cache)
+| Test | Guarantee |
+|---|---|
+| `kv_cache_reproduces_full_sequence_logits` | cached single-token decoding matches one batched forward to **7.45e-08** |
+| `kv_cache_greedy_matches_naive_generation` | the cached generator emits the same tokens as `generate()` |
+| `kv_cache_matches_naive_across_the_context_boundary` | identical output when generation crosses `block_size`, where the cache can no longer be used |
+| `kv_cache_rejects_positions_beyond_capacity`, `kv_cache_reset_clears_length` | the cache is a bounded, reusable buffer and fails loudly instead of overrunning |
+
+### Cognitive modules (phase 8)
+`test_cognition.cpp` covers the vector memory (ranking, filtering, capacity, recency),
+working memory (eviction, LRU touch on read), the knowledge graph (transitive closure,
+duplicate and trivial-fact rejection, query direction), entropy/ECE/AUROC/temperature
+fitting against hand-computed values, and the retrieval experiment's control arm.
+
+The temperature test is deliberately adversarial: targets are sampled from
+`softmax(z/2)` and the fit must recover `T ≈ 2` (measured 2.10 on a 0.1 grid). A
+temperature fit that returned 1.0 for everything would pass a weaker test and fail this
+one.
+
 ## 3. Cross-implementation parity
 
 `python/tests/test_parity_cpp.py` loads a real checkpoint with an independent NumPy
@@ -92,7 +116,12 @@ can run the suite before training anything.
 * **No long-run stability test.** A multi-hour run may still diverge; the trainer aborts on
   non-finite values only implicitly (the `std::isfinite` checks live in `all_finite`, which
   the CLI does not yet call every step).
-* **No fuzzing** of the checkpoint parser or tokenizer. Considered, not done.
+* **No fuzzing** of the checkpoint package parser or tokenizer. Considered, not done.
+  The parser does validate magic, version and explicit lengths before allocating.
+* **`generate_cached` is not bit-identical to `generate` past the context window** — it
+  re-encodes the window in one batched forward instead of 64 single-token steps, which
+  moves logits by ~1e-7. Tokens are identical in the tests, but a near-tie in sampling
+  could in principle diverge. This is documented rather than hidden.
 * **Thermal behaviour is policy, not measurement.** `HardwareProfile` reads the platform's
   thermal status; nothing here has verified that the policy avoids throttling on a real
   phone.

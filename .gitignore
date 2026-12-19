@@ -13,7 +13,8 @@ python/.pytest_cache/
 # training artefacts: keep metrics/samples/curves, ignore multi-MB checkpoints
 runs/**/*.pt
 runs/**/*.lumen
-runs/**/train.log
+runs/**/train*.log
+runs/**/*.lumenpkg
 
 # android
 android/.gradle/

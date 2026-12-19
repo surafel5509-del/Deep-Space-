@@ -22,6 +22,7 @@
 
 #include "lumen/dataset.h"
 #include "lumen/layers.h"
+#include "lumen/tokenizer.h"
 #include "lumen/optim.h"
 
 namespace lumen {
@@ -38,6 +39,17 @@ void save_checkpoint(const std::string& path, LumenLiteModel& model, const Adam*
                      const TrainState& state);
 std::unique_ptr<LumenLiteModel> load_checkpoint(const std::string& path, LumenLiteConfig* cfg_out,
                                                 TrainState* state_out, Adam* optimizer_out);
+
+// Portable single-file package (`.lumenpkg`): tokenizer + weights + config text
+// in one blob, so a model can be copied between devices without sidecars.
+//
+//   24-byte header: "LUMENPKG" | u32 version=1 | u32 tok_len | u32 ckpt_len | u32 cfg_len
+//   then: tokenizer bytes | checkpoint bytes | config text
+void save_package(const std::string& path, LumenLiteModel& model, const Adam* optimizer,
+                  const TrainState& state, const ByteBpeTokenizer& tok);
+std::unique_ptr<LumenLiteModel> load_package(const std::string& path, LumenLiteConfig* cfg_out,
+                                             TrainState* state_out, Adam* optimizer_out,
+                                             ByteBpeTokenizer* tok_out);
 
 // Cheap integrity check used by tests and by the model manager UI.
 struct CheckpointInfo {

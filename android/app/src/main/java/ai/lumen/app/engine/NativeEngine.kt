@@ -47,4 +47,13 @@ object NativeEngine {
 
     /** Returns [matmulMs, matmulGflops, forwardMs, tokensPerSecond, trainMemMb, rssMb]. */
     external fun bench(handle: Long, matmulSize: Int, iters: Int): DoubleArray?
+
+    /** Returns [matrices, meanRelError, maxRelError, f32Mb, int8Mb]. */
+    external fun quantize(handle: Long, bits: Int): DoubleArray?
+
+    /** Writes a single-file `.lumenpkg` (tokenizer + weights + config); bytes or -1. */
+    external fun exportModel(handle: Long, path: String): Long
+
+    /** Loads a `.lumenpkg` into a live session, replacing its model. */
+    external fun importModel(handle: Long, path: String): Boolean
 }

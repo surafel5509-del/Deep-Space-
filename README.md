@@ -5,9 +5,10 @@ Android-class hardware: a C++17 numerical engine, a real transformer language mo
 can train on a phone, a Kotlin/Compose Android application, and a Python reference
 implementation used to cross-check the C++ maths.
 
-**Status: phases 1–7 and 10 are implemented and tested; phase 8 (cognitive modules) and
-parts of 9/11 are not.** See [docs/ROADMAP.md](docs/ROADMAP.md) for a per-item, honest
-breakdown — including the things that do *not* work yet.
+**Status: phases 1–8 are implemented and tested; 9 and 10 are partial; 11 (APK export) is
+blocked by the absence of a JDK/Android SDK in this environment.** See
+[docs/ROADMAP.md](docs/ROADMAP.md) for a per-item, honest breakdown — including the things
+that do *not* work yet.
 
 ---
 
@@ -23,27 +24,45 @@ breakdown — including the things that do *not* work yet.
 | Weight-only int8 quantization with measured error | **works** | per-row error bound tests; perplexity delta measured per run |
 | Independent NumPy re-implementation matching C++ logits | **works** | `python/tests/test_parity_cpp.py` (max Δlogit 1.2e-6) |
 | Android app (Compose UI + JNI onto the same engine) | **source complete, not built here** | this sandbox has no JDK/Android SDK; see [docs/ANDROID.md](docs/ANDROID.md) |
-| KV-cache inference (O(T) per token instead of O(T²)) | **not implemented** | generation re-runs the prefix; documented in ROADMAP |
-| GPU backend, int8×int8 kernels, cognitive/reasoning modules | **not implemented** | ROADMAP phases 8–10 |
+| KV-cache inference (O(T) per token instead of O(T²)) | **works** | ×24.31 faster (5,977 vs 246 tok/s), exact to 7.45e-08; `test_kv_cache.cpp` |
+| Cognitive modules: memory, retrieval, rule engine, calibration | **works as measured mechanisms** | `test_cognition.cpp`; the retrieval experiment returns a *negative* result, reported as such |
+| Single-file portable model package (`.lumenpkg`) | **works** | bit-exact round-trip, 0.53 MiB; `package_roundtrip_preserves_logits` |
+| Foreground training service on Android | **source complete, never executed** | no JDK/SDK here; see [docs/ANDROID.md](docs/ANDROID.md) |
+| GPU backend, int8×int8 kernels, RoPE, multi-threading | **not implemented** | ROADMAP phases 6/10 |
 | Any claim of "understanding", "reasoning", or AGI | **no** | the model is a 137k-parameter next-token predictor |
 
 Baseline numbers from the demo run (Shakespeare, 1.1 MB, vocabulary 512): a
-**136,960-parameter** model trained for **1,800 steps / 1.84M tokens / 439 seconds** on
-this 2-core container reaches **validation loss 2.52 nats/token, perplexity 12.45**
-(3.64 bits/token). A uniform predictor would score 6.24 nats, so it has learned real
+**136,960-parameter** model trained for **4,000 steps / 4.10M tokens / 810 seconds** on
+this 2-core container reaches **validation loss 2.3438 nats/token, perplexity 10.42**
+(3.38 bits/token). A uniform predictor would score 6.24 nats, so it has learned real
 structure — but the sample text has Shakespeare's *shape* (speaker names in capitals,
 line and punctuation structure) and invents most of its words:
 
 ```text
-MERCUTIO:
-Haves he? I have struid the head friender.
-You shall not the preglined to this, of more spawnals
+A trial sen oncely, and sweet the menies
+From be plucking cretculloither, hear with a
+Do brear mine house
 ```
 
-That is what a 137k-parameter model trained for seven minutes looks like, and it is the
-number reported rather than a flattering one. Weight-only int8 quantisation costs
-**+0.0003 nats** on this checkpoint (4-bit: +0.038).
+That is what a 137k-parameter model trained for thirteen minutes looks like, and it is the
+number reported rather than a flattering one. Weight-only quantisation costs **+0.0001 nats**
+at 8 bits, **+0.0091** at 6 bits and **+0.102** at 4 bits on this checkpoint.
 [docs/EXPERIMENTS.md](docs/EXPERIMENTS.md) has the curve, the tables and the method.
+
+### What the cognitive modules do — and what they refuse to claim
+
+Phase 8 adds working memory, vector memory, a rule engine, uncertainty measurement and a
+retrieval experiment. They are building blocks, not intelligence, and the retrieval
+experiment is the clearest demonstration: giving the model a retrieved passage instead of
+random filler changes held-out loss from 2.7492 to 2.7191 nats — while simply letting it
+read the *real preceding text* scores 2.6633. Better retrieval (BM25, 96% self-retrieval)
+did **not** improve the result either. At 137k parameters the model cannot exploit extra
+context, so the honest conclusion is negative, and it is written down as such in
+[docs/EXPERIMENTS.md](docs/EXPERIMENTS.md) rather than dressed up.
+
+What does hold up is calibration: on 640 held-out predictions the model's confidence is
+already well matched to its accuracy (ECE 0.039, fitted temperature 1.00), and it knows
+when it is unsure — AUROC 0.874 for "confidence predicts correctness".
 
 ---
 
@@ -53,13 +72,15 @@ number reported rather than a flattering one. Weight-only int8 quantisation cost
 cmake -S core -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j
 
-./build/tests/lumen_tests            # 64 tests, ~1000 assertions
+./build/tests/lumen_tests            # 86 tests, 1113 assertions
 ./build/lumen_cli bench              # measured GFLOP/s on *this* machine
 ./build/lumen_cli tokenizer --corpus data/sample/tinyshakespeare.txt --vocab 512 --dir runs/micro
 ./build/lumen_cli train   --dir runs/micro --corpus data/sample/tinyshakespeare.txt \
     --d-model 64 --heads 4 --layers 2 --steps 600 --batch 16 --seq 64 --lr 3e-3
-./build/lumen_cli sample  --dir runs/micro --prompt "ROMEO:" --tokens 300
+./build/lumen_cli sample  --dir runs/micro --prompt "ROMEO:" --tokens 300   # KV-cached
 ./build/lumen_cli quantize --dir runs/micro --bits 8   # measures the perplexity cost
+./build/lumen_cli cognition --dir runs/micro           # memory / retrieval / calibration study
+./build/lumen_cli package --dir runs/micro --out model.lumenpkg   # portable model
 
 python3 research/run_experiment.py --run runs/micro    # SVG curve + docs/EXPERIMENTS.md
 cd python && python3 -m pytest                          # reference + parity tests

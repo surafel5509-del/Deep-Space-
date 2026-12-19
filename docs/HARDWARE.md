@@ -43,6 +43,32 @@ for planning — micro-benchmarks flatter the engine by keeping data in cache.
 Scaling is close to linear in parameters and dominated by `u32 × f32` accumulation in tight
 loops — i.e. the engine is compute-bound, not allocator-bound, at these sizes.
 
+### Generation: naive vs KV-cached (micro, d64, L2, block 64, 48 new tokens)
+
+| Path | Time | Throughput |
+|---|---|---|
+| naive — re-encode the window for every token | 192.84 ms | 248.9 tok/s |
+| KV-cached, inside the context window | 8.09 ms | **5,932.8 tok/s** (×23.84) |
+
+The cache is exact: cached vs full-sequence logits differ by **7.45e-08**, and cached greedy
+decoding matches the naive generator token-for-token.
+
+Beyond `block_size` the model uses learned absolute position embeddings, so the keys cannot
+be slid — every key would need recomputation. The code therefore re-encodes the window in a
+single batched forward per step (≈6.4 ms) instead of 64 single-token steps (≈8.3 ms), which
+is only a **1.15×** win there. End-to-end, `lumen sample --tokens 300` takes 2.74 s naive
+vs 2.38 s cached, because 236 of the 300 tokens are past the window. The fix is rotary
+position embeddings (RoPE), which make the cache slideable; it is on the roadmap and is
+*the* remaining inference item, not a detail.
+
+### Artefact sizes
+
+| Artefact | Size |
+|---|---|
+| checkpoint `.pt` (weights + Adam + state) | 0.53 MiB |
+| portable package `.lumenpkg` (tokenizer + weights + config) | 0.53 MiB |
+| quantised weight matrices | 0.375 MiB f32 → 0.094 MiB int8 → 0.070 MiB 6-bit → 0.047 MiB 4-bit |
+
 **Caveat, stated plainly:** these are desktop-class x86 numbers. A mid-range ARM phone
 (Cortex-A78 class) typically reaches 30–60% of this for scalar float code, and the engine
 is not yet NEON-vectorised, so assume **2–3× slower** on a phone until measured on one.

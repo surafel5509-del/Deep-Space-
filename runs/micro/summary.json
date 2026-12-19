@@ -1,12 +1,12 @@
 {
   "config": "vocab=512 d_model=64 heads=4 layers=2 block=64 mlp=4 dropout=0.00 tie=1",
   "params": 136960,
-  "steps": 1800,
-  "first_loss": 3.0172,
-  "last_loss": 2.4960,
-  "best_val_loss": 2.5215,
-  "seconds": 438.9468,
-  "tokens": 1843200,
-  "tokens_per_second": 4199.1424,
+  "steps": 4000,
+  "first_loss": 2.6822,
+  "last_loss": 2.3369,
+  "best_val_loss": 2.3438,
+  "seconds": 809.8488,
+  "tokens": 4096000,
+  "tokens_per_second": 5057.7340,
   "training_memory_mb": 2.0898
 }

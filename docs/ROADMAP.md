@@ -26,47 +26,64 @@ Eleven phases, as originally specified. Each line states what exists and what do
 ## Phase 5 — Dataset and experiment management ✅ (partial UI)
 - Token streams, chronological train/val split, random and sequential batching.
 - Metrics JSONL, run summary JSON, SQLite experiment store in the app, SVG report generator.
-- **Missing:** dataset import UI (file picker/SAF), dataset registry with provenance hashes.
+- Dataset import in the Android app via the system file picker (`OpenDocument`), any UTF-8
+  file. **Missing:** dataset registry with provenance hashes.
 
 ## Phase 6 — Lightweight transformer ✅
 - Pre-LN decoder blocks, learned positional embeddings, causal masking, weight tying,
   residual scaling, optional dropout, temperature/top-k/greedy sampling.
-- **Missing:** KV cache (generation is O(T²) per token), FlashAttention-style tiling,
-  RoPE/ALiBi alternatives, sliding-window attention.
+- **KV cache: implemented** (`KvCache`, `forward_cached_1`, `generate_cached`) — inside the
+  context window decoding is **×23.84** faster (5,932 tok/s vs 249 tok/s) and numerically
+  exact to 7.45e-08. Beyond `block_size` the cache cannot be slid while positions are
+  learned absolute, so the window is re-encoded in one batched forward per step (×1.15
+  vs naive). **Missing:** RoPE/ALiBi (which would make the cache slideable and extend the
+  ×23.84 win to unbounded generation), FlashAttention-style tiling, sliding-window
+  attention.
 
 ## Phase 7 — LUMEN LITE language model ✅ (small scale)
 - Trained end-to-end on a 1.1 MB public-domain corpus; checkpoints, sampling, inspection.
 - **Not claimed as novel.** It is a GPT-2-style decoder at 10³–10⁵ parameters; no
   literature review has been done to support any novelty claim, so none is made.
 
-## Phase 8 — Cognitive and memory research modules ❌ not implemented
-Nothing exists: no working memory, knowledge graph, retrieval, rule engine, planner,
-uncertainty estimator or self-evaluation. The original brief asked for these as *research*
-components; they were deliberately deferred rather than stubbed, because a plausible-looking
-fake of a "reasoning module" is exactly the failure mode the brief forbids.
+## Phase 8 — Cognitive modules ✅ (mechanisms, not intelligence)
+Built as *mechanisms with measurements attached*, because nothing smaller than a research
+programme justifies calling any of this "reasoning":
 
-*What would be honest and small enough to build first:* a retrieval layer over the trained
-model's context window with an explicit, measurable benchmark (does retrieving a matching
-passage reduce next-token loss on a held-out set?), plus a toy rule engine with unit tests.
+| Module | What it is | Measured |
+|---|---|---|
+| `VectorMemory` | cosine-ranked store with capacity, tag filter, LRU recency | ranking/filter/eviction tests |
+| `Embedder` | mean-pooled token embeddings, L2-normalised | order-blindness asserted in a test, so it is never sold as semantics |
+| `WorkingMemory` | bounded last-value cache that bumps recency on recall | eviction + LRU touch tests |
+| `KnowledgeGraph` | typed triples + transitive-closure rule engine | 7 seeded facts → 8 derived, queried back |
+| Uncertainty | entropy, ECE (10 bins), AUROC, temperature fitting | T=2.10 recovered for data at T=2; ECE 0.032; AUROC 0.858 |
+| Retrieval experiment | dense vs BM25 retrieval, random-context control, local-text oracle | retrieval **does not help** at this scale — reported as a negative result |
 
-## Phase 9 — Model factory and architecture designer ❌ partial
-- Works today: create configs via CLI flags/`LumenConfig`, train, pause/resume, save,
-  inspect, compare runs by their metrics, evaluate, quantise, benchmark.
-- **Missing:** the visual architecture designer, side-by-side model comparison UI, and the
-  export/share manager.
+- **Missing:** a planner (deferred: a planner over a 137k-parameter model would be theatre),
+  and any semantic embedder — the lexical mean-pooled embedder reaches 54% self-retrieval
+  and BM25 reaches 96%, yet neither improves loss, which is the interesting finding rather
+  than a defect to hide.
+
+## Phase 9 — Model factory ⏳ partial
+Architecture presets (`LumenConfig` + `HardwareProfile.recommendConfig`) and a measured
+sweep (`research/run_experiment.py`) exist; a guided comparison UI does not. See
+`docs/EXPERIMENTS.md` for the nano/micro/lite comparison that the factory is meant to
+automate.
 
 ## Phase 10 — Hardware optimisation and quantisation 🟡 partial
-- Done: per-output-channel int8 quantisation with measured error and measured perplexity
-  delta; parameter/memory accounting; device profiling and adaptive presets; thermal and
-  battery-aware batch sizing; baseline benchmarks.
+- Done: per-output-channel int8/6-bit/4-bit quantisation with measured error and measured
+  perplexity delta (+0.0003 / +0.0004 / +0.0383 nats); parameter and memory accounting;
+  device profiling and adaptive presets; thermal and battery-aware batch sizing; measured
+  benchmarks; KV-cache decoding (×23.84 within the window); single-file packaging.
 - **Missing:** int8×int8 → int32 kernels (so quantisation saves time, not only space),
-  NEON vectorisation, multi-threading, mmap loading, GPU/NNAPI backend.
+  NEON vectorisation, multi-threading, mmap loading, GPU/NNAPI backend, RoPE (see phase 6).
 
 ## Phase 11 — Integration, testing, APK export ❌ partial
-- Done: full engine integration, 64 automated tests (~1050 assertions), NumPy parity,
-  documentation, reproducible experiments.
+- Done: full engine integration, **86 automated tests (1,113 assertions)**, NumPy parity
+  (max |Δlogit| 1.19e-06), documentation generated from measurements, reproducible
+  experiments, portable model packages.
 - **Missing:** the actual APK build (no Android SDK/JDK in this environment) and any
-  on-device instrumentation test.
+  on-device instrumentation test. This is an environment limit, not a design decision, and
+  it is the one phase that cannot be closed from here.
 
 ---
 

@@ -24,11 +24,12 @@ android/
     engine/NativeEngine.kt          external fun declarations (1:1 with the bridge)
     engine/LumenSession.kt          coroutine-friendly wrapper, config/profile types
     engine/HardwareProfile.kt       RAM/thermal/battery-aware limits and presets
+    engine/TrainingService.kt       foreground service + TrainingController (run survives backgrounding)
     data/ExperimentStore.kt         SQLite (metrics, experiments, models)
     ui/DashboardScreen.kt           hardware profile + recommended model + memory budget
-    ui/TrainScreen.kt               configure, start/stop, live loss, saved checkpoints
+    ui/TrainScreen.kt               import corpus (file picker), start/stop, live loss
     ui/PlaygroundScreen.kt          local sampling (explicitly labelled as a sampler)
-    ui/ModelsScreen.kt              checkpoints, experiment history, device benchmark
+    ui/ModelsScreen.kt              checkpoints, quantise, export package, benchmark, history
     ui/Theme.kt                     Material 3 theme
 ```
 
@@ -38,6 +39,9 @@ Sessions are opaque `long` handles; Kotlin never touches native memory.
 
 | Kotlin | C++ | Returns |
 |---|---|---|
+| `exportModel(h, path)` | `save_package` | bytes of a single-file `.lumenpkg` |
+| `importModel(h, path)` | `load_package` | true if a packaged model was loaded |
+| `quantize(h, bits)` | `quantize_model_inplace` | matrices, mean/max relative error, MiB f32 vs int8 |
 | `create(vocab, dModel, heads, layers, block, mlp, dropout, tie, seed)` | `Session*` | handle, or `0` if the parameter budget is exceeded |
 | `loadCorpus(text, vocab, valFrac)` | BPE train + encode + split | `[trainTokens, valTokens, vocabSize, bytesPerToken]` |
 | `trainChunk(steps, batch, seq, lr, clip, total)` | N optimiser steps | `[loss, gradNorm, step, tokens]` |
@@ -93,3 +97,41 @@ cmake -S core -B build && cmake --build build -j && ./build/tests/lumen_tests
   The chunked design means at most one chunk of work is lost, but a `ForegroundService`
   with a progress notification is the correct fix.
 * Quantise on-device from the UI (the CLI supports it; the JNI bridge does not expose it).
+
+## 7. Background training
+
+A phone is a hostile place for a 10-minute training run: the user switches apps,
+the OS reclaims the process, and the run dies. `TrainingService` is a foreground
+service with a low-importance notification that shows step/loss/perplexity, so
+the run continues while the app is backgrounded and the notification doubles as
+progress reporting.
+
+* State lives in `TrainingController`, a process-wide object holding the
+  `LumenSession`, the latest `TrainProgress`, and the result. The UI observes
+  `StateFlow`s, so a configuration change (rotation) cannot corrupt a run, and a
+  re-created Activity re-attaches to a run already in progress.
+* Stopping is `stopService`, which cancels the coroutine; training is chunked
+  (`trainChunk`), so at most one chunk of work is lost.
+* The service declares `foregroundServiceType="dataSync"`; `POST_NOTIFICATIONS`
+  is requested on API 33+ (notification permission denial does not stop training).
+
+Caveat, stated plainly: this service is **not compiled** in this environment
+(no JDK/SDK). It is registered in the manifest and consistent with the rest of
+the app, but it has not run on a device.
+
+## 8. Moving models on and off the device
+
+`.lumenpkg` is a single file containing the tokenizer, the weights and the config
+text (24-byte header, explicit lengths; see `core/src/serialize.cpp`). It is
+produced by `lumen package` on the desktop CLI and by `exportModel` on Android,
+and read back by `load_package` — the same code path on both sides, unit-tested
+for a bit-exact round-trip (`package_roundtrip_preserves_logits`, max |Δlogit| =
+0.000e+00).
+
+Workflow that this enables, all offline:
+
+1. Train on a laptop/CI: `lumen train --dir runs/micro ...`
+2. `lumen package --dir runs/micro --out lumen_lite.lumenpkg` → 0.53 MiB
+3. Copy to the phone; `importModel` loads it into a live session.
+4. Quantise on device (`ModelsScreen` → *Quantise 8-bit*) and read the measured
+   relative weight error, or re-validate to see the accuracy cost.

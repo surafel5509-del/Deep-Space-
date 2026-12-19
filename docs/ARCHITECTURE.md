@@ -33,7 +33,13 @@
  │ optim        │ tokenizer    │ dataset      │ serialize /    │
  │ SGD, Adam,   │ byte-level   │ windows,     │ quantize /     │
  │ schedules    │ BPE          │ splits       │ bench          │
- └──────────────┴──────────────┴──────────────┴────────────────┘
+ ├──────────────┴──────────────┴──────────────┴────────────────┤
+ │ cognition   vector memory, working memory, knowledge graph, │
+ │             entropy / ECE / AUROC / temperature fitting,     │
+ │             retrieval experiment (dense + BM25, with control)│
+ ├─────────────────────────────────────────────────────────────┤
+ │ inference   sampling, naive generation, KV-cached generation │
+ └─────────────────────────────────────────────────────────────┘
 ```
 
 Dependency direction is strictly downward: `tensor` knows nothing about layers, `ops`
@@ -53,6 +59,10 @@ test meaningful.
 | `ByteBpeTokenizer` | `core/include/lumen/tokenizer.h` | byte BPE, `id_to_bytes_` + merge ranks |
 | `TokenDataset` | `core/include/lumen/dataset.h` | token stream, random/sequential batching |
 | `Trainer` | `core/include/lumen/trainer.h` | step loop, metrics, checkpoints |
+| `KvCache` | `core/include/lumen/layers.h` | per-layer K/V store for O(T) decoding; bounded by `block_size` |
+| `Embedder`, `VectorMemory`, `WorkingMemory`, `KnowledgeGraph` | `core/include/lumen/cognition.h` | phase-8 modules — each a plain data structure, no hidden model |
+| `LexicalIndex` | same | BM25 over token unigrams/bigrams, the retrieval baseline |
+| `BenchReport` / `GenBench` | `core/include/lumen/bench.h` | measured throughput, naive vs cached generation |
 | `Session` (Android) | `android/.../lumen_jni.cpp` | native handle owning model + optimizer + data |
 
 ## 3. Execution paths
@@ -102,6 +112,19 @@ Little-endian; see `core/include/lumen/serialize.h` for the annotated layout.
 Magic `LUMN`, version 2, config, training state, then named tensors. The Python reader in
 `python/lumen_ref/checkpoint.py` is an independent parser of the same spec and is used by
 the parity tests, which keeps the format documented by construction.
+
+### Model package (`.lumenpkg`)
+One file that carries everything needed to run a model elsewhere:
+
+```
+"LUMENPKG" | u32 version=1 | u32 tok_len | u32 ckpt_len | u32 cfg_len
+tokenizer bytes | checkpoint bytes | config text
+```
+
+The header is 24 bytes and all lengths are explicit, so a truncated or foreign file is
+rejected before any allocation. Round-trip is bit-exact in logit space (unit-tested);
+`lumen package` writes one and immediately re-reads it so a corrupt artefact fails on the
+machine that produced it, not on the phone.
 
 ### Tokenizer (`.json`, actually plain text)
 ```

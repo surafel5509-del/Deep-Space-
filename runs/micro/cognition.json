@@ -1,0 +1,6 @@
+{
+  "params": 136960,
+  "kg": {"seeded": 7, "derived": 8},
+  "retrieval": {"memory": 27633, "chunk": 24, "window": 40, "trials": 40, "dense": {"self_top1": 0.640000, "self_top1_centered": 0.620000, "loss_local": 2.663299, "loss_random": 2.749184, "loss_retrieved": 2.719111, "delta": 0.030073, "stderr": 0.018440}, "bm25": {"self_top1": 0.960000, "loss_local": 2.663299, "loss_random": 2.749184, "loss_retrieved": 2.758437, "delta": -0.009253, "stderr": 0.018151}},
+  "calibration": {"predictions": 640, "accuracy": 0.440625, "mean_confidence": 0.450442, "ece": 0.038856, "temperature": 1.000000, "ece_scaled": 0.038856, "auroc": 0.873579, "mean_entropy": 2.272929}
+}

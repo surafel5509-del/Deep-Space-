@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 
 namespace lumen {
 
@@ -435,6 +436,103 @@ std::vector<Param> LumenLiteModel::params() {
   out.push_back({"ln_f.beta", &ln_f.beta, &ln_f.dbeta});
   if (!cfg.tie_embeddings) out.push_back({"lm_head.W", &lm_head.W, &lm_head.dW});
   return out;
+}
+
+}  // namespace lumen
+
+// ---------------------------------------------------------------------------
+// KV-cached inference
+// ---------------------------------------------------------------------------
+namespace lumen {
+
+void init_kv_cache(KvCache& cache, const LumenLiteConfig& cfg, int capacity) {
+  LUMEN_CHECK(capacity > 0 && capacity <= cfg.block_size,
+              "cache capacity must be within (0, block_size]");
+  cache.capacity = capacity;
+  cache.len = 0;
+  cache.k.assign(cfg.n_layers, Tensor({capacity, cfg.d_model}));
+  cache.v.assign(cfg.n_layers, Tensor({capacity, cfg.d_model}));
+}
+
+Tensor MultiHeadAttention::forward_cached_1(const Tensor& x, int pos, Tensor& k_cache,
+                                            Tensor& v_cache) {
+  LUMEN_CHECK(x.rank() == 2 && x.rows() == 1 && x.cols() == d_model_,
+              "forward_cached_1 expects a single position [1, d_model]");
+  LUMEN_CHECK(k_cache.rows() > pos, "position exceeds key cache capacity");
+
+  const Tensor qa = wq.forward(x);  // [1, D]
+  const Tensor ka = wk.forward(x);
+  const Tensor va = wv.forward(x);
+  std::copy_n(ka.row(0), d_model_, k_cache.row(pos));
+  std::copy_n(va.row(0), d_model_, v_cache.row(pos));
+
+  const int nh = n_heads_, hd = head_dim_;
+  Tensor concat({1, d_model_});
+  std::vector<double> scores(static_cast<size_t>(pos + 1));
+  std::vector<double> probs(static_cast<size_t>(pos + 1));
+
+  for (int h = 0; h < nh; ++h) {
+    const int hoff = h * hd;
+    const float* q = qa.row(0) + hoff;
+    // Scores against every cached key:  s_t = (q . k_t) / sqrt(d_k)
+    for (int t = 0; t <= pos; ++t) {
+      const float* k = k_cache.row(t) + hoff;
+      double acc = 0.0;
+      for (int j = 0; j < hd; ++j) acc += static_cast<double>(q[j]) * k[j];
+      scores[static_cast<size_t>(t)] = acc * scale_;
+    }
+    // Stable softmax over the cached window.
+    double m = scores[0];
+    for (int t = 1; t <= pos; ++t) m = std::max(m, scores[static_cast<size_t>(t)]);
+    double sum = 0.0;
+    for (int t = 0; t <= pos; ++t) {
+      const double e = std::exp(scores[static_cast<size_t>(t)] - m);
+      probs[static_cast<size_t>(t)] = e;
+      sum += e;
+    }
+    const double inv_sum = 1.0 / sum;
+    float* out = concat.row(0) + hoff;
+    for (int j = 0; j < hd; ++j) {
+      double acc = 0.0;
+      for (int t = 0; t <= pos; ++t)
+        acc += probs[static_cast<size_t>(t)] * v_cache.at(t, hoff + j);
+      out[j] = static_cast<float>(acc * inv_sum);
+    }
+  }
+  return wo.forward(concat);
+}
+
+Tensor TransformerBlock::forward_cached_1(const Tensor& x, int pos, Tensor& k_cache,
+                                          Tensor& v_cache) {
+  const Tensor n1 = ln1.forward(x);
+  const Tensor a = attn.forward_cached_1(n1, pos, k_cache, v_cache);
+  Tensor h = add(x, a);  // dropout is an identity at inference time
+  const Tensor n2 = ln2.forward(h);
+  const Tensor f1 = fc1.forward(n2);
+  Tensor g = f1;
+  gelu_forward(g);
+  const Tensor m = fc2.forward(g);
+  return add(h, m);
+}
+
+Tensor LumenLiteModel::forward_token(int token_id, int pos, KvCache& cache) {
+  LUMEN_CHECK(cache.capacity > 0, "cache not initialised");
+  LUMEN_CHECK(pos >= 0 && pos < cfg.block_size, "position out of range");
+  LUMEN_CHECK(cache.len == pos, "cache.len must equal the position being decoded");
+  LUMEN_CHECK(static_cast<int>(cache.k.size()) == static_cast<int>(blocks.size()),
+              "cache layer count does not match the model");
+
+  Tensor x = tok_emb.lookup({token_id});   // [1, D]
+  Tensor p = pos_emb.lookup({pos});        // [1, D]
+  add_into(x, p);
+  if (cfg.tie_embeddings) lm_head.W.data = tok_emb.table.data;
+
+  for (size_t i = 0; i < blocks.size(); ++i)
+    x = blocks[i]->forward_cached_1(x, pos, cache.k[i], cache.v[i]);
+
+  const Tensor hf = ln_f.forward(x);
+  cache.len = pos + 1;
+  return lm_head.forward(hf);
 }
 
 }  // namespace lumen

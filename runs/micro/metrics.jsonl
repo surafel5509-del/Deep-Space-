@@ -60,3 +60,34 @@
 {"step": 1750, "loss": 2.54892, "lr": 0.00011, "grad_norm": 0.64634, "tokens": 1792000}
 {"step": 1800, "loss": 2.53125, "lr": 0.00010, "grad_norm": 0.68647, "tokens": 1843200}
 {"step": 1800, "val_loss": 2.52153, "val_ppl": 12.44757}
+# vocab=512 d_model=64 heads=4 layers=2 block=64 mlp=4 dropout=0.00 tie=1 steps=4000 batch=16 seq=96 accum=1 lr=0.002 wd=0.01 seed=1337 params=136960
+# vocab=512 d_model=64 heads=4 layers=2 block=64 mlp=4 dropout=0.00 tie=1 steps=4000 batch=16 seq=64 accum=1 lr=0.002 wd=0.01 seed=1337 params=136960
+{"step": 1900, "loss": 2.50583, "lr": 0.00121, "grad_norm": 0.69489, "tokens": 1945600}
+{"step": 2000, "loss": 2.47640, "lr": 0.00113, "grad_norm": 0.66755, "tokens": 2048000}
+{"step": 2100, "loss": 2.47085, "lr": 0.00105, "grad_norm": 0.80634, "tokens": 2150400}
+{"step": 2100, "val_loss": 2.44508, "val_ppl": 11.53149}
+{"step": 2200, "loss": 2.45443, "lr": 0.00097, "grad_norm": 0.70790, "tokens": 2252800}
+{"step": 2300, "loss": 2.44859, "lr": 0.00089, "grad_norm": 0.70649, "tokens": 2355200}
+{"step": 2400, "loss": 2.44626, "lr": 0.00082, "grad_norm": 0.74977, "tokens": 2457600}
+{"step": 2400, "val_loss": 2.41624, "val_ppl": 11.20369}
+{"step": 2500, "loss": 2.43409, "lr": 0.00074, "grad_norm": 0.73054, "tokens": 2560000}
+{"step": 2600, "loss": 2.42051, "lr": 0.00067, "grad_norm": 0.68565, "tokens": 2662400}
+{"step": 2700, "loss": 2.41180, "lr": 0.00060, "grad_norm": 0.74281, "tokens": 2764800}
+{"step": 2700, "val_loss": 2.38877, "val_ppl": 10.90003}
+{"step": 2800, "loss": 2.39992, "lr": 0.00053, "grad_norm": 0.75794, "tokens": 2867200}
+{"step": 2900, "loss": 2.38996, "lr": 0.00047, "grad_norm": 0.77140, "tokens": 2969600}
+{"step": 3000, "loss": 2.39825, "lr": 0.00041, "grad_norm": 0.72483, "tokens": 3072000}
+{"step": 3000, "val_loss": 2.37813, "val_ppl": 10.78467}
+{"step": 3100, "loss": 2.37890, "lr": 0.00035, "grad_norm": 0.73607, "tokens": 3174400}
+{"step": 3200, "loss": 2.35980, "lr": 0.00030, "grad_norm": 0.76454, "tokens": 3276800}
+{"step": 3300, "loss": 2.36130, "lr": 0.00026, "grad_norm": 0.75901, "tokens": 3379200}
+{"step": 3300, "val_loss": 2.34742, "val_ppl": 10.45851}
+{"step": 3400, "loss": 2.35727, "lr": 0.00021, "grad_norm": 0.68274, "tokens": 3481600}
+{"step": 3500, "loss": 2.35157, "lr": 0.00018, "grad_norm": 0.75467, "tokens": 3584000}
+{"step": 3600, "loss": 2.34325, "lr": 0.00015, "grad_norm": 0.75137, "tokens": 3686400}
+{"step": 3600, "val_loss": 2.35387, "val_ppl": 10.52624}
+{"step": 3700, "loss": 2.35292, "lr": 0.00013, "grad_norm": 0.73369, "tokens": 3788800}
+{"step": 3800, "loss": 2.33056, "lr": 0.00011, "grad_norm": 0.74862, "tokens": 3891200}
+{"step": 3900, "loss": 2.33545, "lr": 0.00010, "grad_norm": 0.69831, "tokens": 3993600}
+{"step": 3900, "val_loss": 2.34377, "val_ppl": 10.42041}
+{"step": 4000, "loss": 2.30973, "lr": 0.00010, "grad_norm": 0.83110, "tokens": 4096000}
