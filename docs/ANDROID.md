@@ -4,10 +4,18 @@ The app is a Kotlin/Jetpack-Compose UI over the **same** C++ engine that the CLI
 use — compiled to `liblumen.so` by the NDK. There is no second implementation of the maths
 for mobile, which is what keeps the validated numerics and the shipped numerics identical.
 
-> **Build status: not compiled in this environment.** This sandbox has no JDK and no
-> Android SDK, and Gradle needs `dl.google.com` / `repo.maven.apache.org`, which are not
-> reachable here. Everything below is source-complete and internally consistent, but it has
-> not been through a compiler. Treat "it builds" as an open item, not a claim.
+> **Build status: it compiles and produces an APK — in CI.** This development container has
+> no JDK and no Android SDK, so the first compile happened on a GitHub runner
+> (`.github/workflows/ci.yml`, job `Android APK`): JDK 17, SDK 34, NDK from the image,
+> Gradle 8.7, `gradle :app:assembleDebug`, and the APK is uploaded as the `lumen-apk`
+> artifact of every run.
+>
+> The first real compile found a bug that four rounds of reading did not: `File(context.filesDir)`
+> — `java.io.File` has no single-`File` constructor, so `PlaygroundScreen` and `ModelsScreen`
+> were both broken. That is the argument for building in CI rather than trusting source review.
+>
+> Still **not** verified: anything that requires a device or an emulator (the app running, the
+> JNI bridge executing, thermal behaviour). Compiling is not the same as working.
 
 ## 1. Layout
 

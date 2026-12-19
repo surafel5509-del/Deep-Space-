@@ -108,7 +108,22 @@ logits of magnitude ~10, i.e. float32-level.
 The parity tests `skip` (not fail) when the CLI or a checkpoint is absent, so a fresh clone
 can run the suite before training anything.
 
-## 4. What is *not* covered
+## 4. Continuous integration
+
+`.github/workflows/ci.yml` runs on every push and has three jobs:
+
+| Job | What it does |
+|---|---|
+| `Engine` | Release build, the 86-test suite, NumPy parity, then an end-to-end smoke run (`tokenizer → train → sample → logits → quantize → package → cognition → bench`) with its artefacts uploaded |
+| `Android APK` | JDK 17 + SDK 34 + NDK, `gradle :app:assembleDebug`, APK uploaded as `lumen-apk` |
+| `Summary` | fails the workflow if either job fails, so a red badge is honest |
+
+The dev container cannot build the app at all, so CI is the only place the Android source is
+compiled. It immediately paid for itself: the first successful compile of `ModelsScreen`
+failed on `File(context.filesDir)` (no such constructor), which had survived several careful
+reviews because nobody could run `kotlinc`.
+
+## 5. What is *not* covered
 
 * **No Android instrumentation tests.** They require a device/emulator and a working
   Gradle build; neither exists in this sandbox. The JNI layer is therefore compiled-checked

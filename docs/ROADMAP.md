@@ -77,13 +77,16 @@ automate.
 - **Missing:** int8×int8 → int32 kernels (so quantisation saves time, not only space),
   NEON vectorisation, multi-threading, mmap loading, GPU/NNAPI backend, RoPE (see phase 6).
 
-## Phase 11 — Integration, testing, APK export ❌ partial
+## Phase 11 — Integration, testing, APK export 🟡 partial (APK builds, device untested)
 - Done: full engine integration, **86 automated tests (1,113 assertions)**, NumPy parity
   (max |Δlogit| 1.19e-06), documentation generated from measurements, reproducible
   experiments, portable model packages.
-- **Missing:** the actual APK build (no Android SDK/JDK in this environment) and any
-  on-device instrumentation test. This is an environment limit, not a design decision, and
-  it is the one phase that cannot be closed from here.
+- **APK: built in CI.** `.github/workflows/ci.yml` compiles the app (JDK 17, SDK 34, NDK,
+  Gradle 8.7) and uploads `lumen-apk` on every push. The engine job runs the full test suite
+  and an end-to-end CLI smoke run in the same workflow.
+- **Missing:** anything that needs a device or emulator — launching the app, executing the
+  JNI bridge, on-device benchmarks, thermal behaviour. A compile is not a device test, and
+  the project does not pretend otherwise.
 
 ---
 

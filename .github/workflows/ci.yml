@@ -164,9 +164,11 @@ jobs:
         run: |
           set -euo pipefail
           APK=$(find android -name "*.apk" | head -1)
-          echo "apk: $APK"
-          ls -lh "$APK"
-          unzip -l "$APK" | grep -E "liblumen|classes.dex" || true
+          SIZE=$(du -h "$APK" | cut -f1)
+          LIBS=$(unzip -l "$APK" | grep -oE "lib/[a-z0-9_-]+/liblumen\.so" | tr '\n' ' ')
+          DEX=$(unzip -l "$APK" | grep -cE "classes.*\.dex" || true)
+          echo "::notice::APK $SIZE with $DEX dex file(s), native libs: $LIBS"
+          unzip -l "$APK" | grep -E "liblumen|classes" || true
 
       - name: Upload APK
         uses: actions/upload-artifact@v4

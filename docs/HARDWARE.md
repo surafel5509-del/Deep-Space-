@@ -13,12 +13,12 @@ No figure is copied from a spec sheet.
 | Disk | 20 GiB free |
 | Toolchain | g++ 12.2.0 (C++17), CMake 4.5.1 (installed via pip), GNU Make 4.3 |
 | Python | 3.11 + NumPy 2.4 (used for the reference implementation and reports) |
-| Android SDK / JDK | **absent** — no APK can be produced in this environment |
+| Android SDK / JDK | **absent** locally; the APK is built by GitHub Actions |
 
-The absence of a JDK and Android SDK is the reason phase 11 (APK export) is not complete:
-Gradle also requires `repo.maven.apache.org` and `dl.google.com`, which this sandbox
-cannot reach. The Android source is written to be buildable on a normal workstation; see
-`docs/ANDROID.md`.
+The absence of a JDK and Android SDK (plus unreachable `dl.google.com` /
+`repo.maven.apache.org`) means no APK can be produced *here*. GitHub's runners have all of
+it, so `.github/workflows/ci.yml` builds the app on every push and publishes the APK as an
+artifact; see `docs/ANDROID.md`.
 
 ## 2. Measured throughput
 

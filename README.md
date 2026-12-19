@@ -5,8 +5,10 @@ Android-class hardware: a C++17 numerical engine, a real transformer language mo
 can train on a phone, a Kotlin/Compose Android application, and a Python reference
 implementation used to cross-check the C++ maths.
 
-**Status: phases 1–8 are implemented and tested; 9 and 10 are partial; 11 (APK export) is
-blocked by the absence of a JDK/Android SDK in this environment.** See
+[![CI](https://github.com/surafel5509-del/Deep-Space-/actions/workflows/ci.yml/badge.svg)](https://github.com/surafel5509-del/Deep-Space-/actions/workflows/ci.yml)
+
+**Status: phases 1–8 are implemented and tested; 9 and 10 are partial; 11 produces a real
+debug APK in CI** (this development container has no JDK/SDK, GitHub's runners do). See
 [docs/ROADMAP.md](docs/ROADMAP.md) for a per-item, honest breakdown — including the things
 that do *not* work yet.
 
@@ -23,11 +25,11 @@ that do *not* work yet.
 | Byte-level BPE tokenizer, lossless on arbitrary bytes | **works** | round-trip tests including invalid UTF-8 |
 | Weight-only int8 quantization with measured error | **works** | per-row error bound tests; perplexity delta measured per run |
 | Independent NumPy re-implementation matching C++ logits | **works** | `python/tests/test_parity_cpp.py` (max Δlogit 1.2e-6) |
-| Android app (Compose UI + JNI onto the same engine) | **source complete, not built here** | this sandbox has no JDK/Android SDK; see [docs/ANDROID.md](docs/ANDROID.md) |
+| Android app (Compose UI + JNI onto the same engine) | **builds to an APK in CI** | `Android APK` job in `.github/workflows/ci.yml`; the APK is an artifact of every run |
 | KV-cache inference (O(T) per token instead of O(T²)) | **works** | ×24.31 faster (5,977 vs 246 tok/s), exact to 7.45e-08; `test_kv_cache.cpp` |
 | Cognitive modules: memory, retrieval, rule engine, calibration | **works as measured mechanisms** | `test_cognition.cpp`; the retrieval experiment returns a *negative* result, reported as such |
 | Single-file portable model package (`.lumenpkg`) | **works** | bit-exact round-trip, 0.53 MiB; `package_roundtrip_preserves_logits` |
-| Foreground training service on Android | **source complete, never executed** | no JDK/SDK here; see [docs/ANDROID.md](docs/ANDROID.md) |
+| Foreground training service on Android | **compiles; never executed on a device** | built into the APK by CI, but no device/emulator test exists |
 | GPU backend, int8×int8 kernels, RoPE, multi-threading | **not implemented** | ROADMAP phases 6/10 |
 | Any claim of "understanding", "reasoning", or AGI | **no** | the model is a 137k-parameter next-token predictor |
 
