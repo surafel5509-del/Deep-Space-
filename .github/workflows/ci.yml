@@ -136,21 +136,36 @@ jobs:
 
       # Build with diagnostics promoted to annotations: the CI log itself cannot
       # be fetched from every environment, but annotations always can.
-      - name: Build debug APK
+      #
+      # Maven Central occasionally answers 429 (Too Many Requests) to runners;
+      # that is transient infrastructure, not a code failure, so dependency
+      # resolution errors are retried with a backoff while real compile errors
+      # are reported immediately.
+      - name: Build APKs (debug + release)
         working-directory: android
         run: |
-          set +e
-          gradle :app:assembleDebug :app:assembleRelease --stacktrace --no-daemon 2>&1 | tee /tmp/build.log
-          code=${PIPESTATUS[0]}
-          if [ "$code" -ne 0 ]; then
+          attempt=0
+          while : ; do
+            attempt=$((attempt + 1))
+            set +e
+            gradle :app:assembleDebug :app:assembleRelease --stacktrace --no-daemon 2>&1 \
+              | tee /tmp/build.log
+            code=${PIPESTATUS[0]}
+            set -e
+            [ "$code" -eq 0 ] && break
+
+            if [ "$attempt" -lt 3 ] && grep -qE "429|Could not resolve|Read timed out|Connection reset" /tmp/build.log; then
+              echo "::warning::transient dependency failure (attempt $attempt), retrying in 30s"
+              sleep 30
+              continue
+            fi
             grep -E "^e: |error:|^\* What went wrong|Execution failed|Caused by:|FAILURE:" /tmp/build.log \
               | head -12 | while IFS= read -r line; do
                 echo "::error::$line"
               done
-            # keep the log for the artifact upload
             cp /tmp/build.log "$GITHUB_WORKSPACE/android-build.log" || true
-          fi
-          exit "$code"
+            exit "$code"
+          done
 
       - name: Upload build log
         if: failure()
