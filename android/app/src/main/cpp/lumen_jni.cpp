@@ -19,6 +19,7 @@
 #include <cstdio>
 #include <cstdint>
 #include <fstream>
+#include <mutex>
 #include <cstdio>
 #include <memory>
 #include <string>
@@ -64,6 +65,23 @@ struct Session {
 
 Session* session(jlong h) { return reinterpret_cast<Session*>(h); }
 
+// A C++ exception must never cross the JNI boundary: an uncaught one calls
+// std::terminate and the app dies with "LUMEN AI has stopped" -- no message, no
+// trace, nothing the user can report. Every entry point below is therefore
+// wrapped, the message is stored here, and Kotlin reads it via lastError().
+std::mutex g_err_mutex;
+std::string g_last_error;
+
+void set_error(const std::string& msg) {
+  std::lock_guard<std::mutex> lock(g_err_mutex);
+  g_last_error = msg;
+}
+std::string get_error() {
+  std::lock_guard<std::mutex> lock(g_err_mutex);
+  return g_last_error;
+}
+void clear_error() { set_error(""); }
+
 std::string jstr(JNIEnv* env, jstring s) {
   if (!s) return {};
   const char* c = env->GetStringUTFChars(s, nullptr);
@@ -90,7 +108,22 @@ extern "C" {
 
 JNIEXPORT jstring JNICALL
 Java_ai_lumen_app_engine_NativeEngine_version(JNIEnv* env, jclass) {
+  try {  // no C++ exception may escape into the JVM
+
   return env->NewStringUTF("LUMEN engine 0.1.0 (C++17, float32, CPU)");
+  } catch (const std::exception& e) {
+    set_error(e.what());
+    LOGE("%s failed: %s", __func__, e.what());
+    return nullptr;
+  } catch (...) {
+    set_error("unknown native error");
+    return nullptr;
+  }
+}
+
+JNIEXPORT jstring JNICALL
+Java_ai_lumen_app_engine_NativeEngine_lastError(JNIEnv* env, jclass) {
+  return env->NewStringUTF(get_error().c_str());
 }
 
 // ---------------------------------------------------------------- lifecycle
@@ -98,6 +131,8 @@ JNIEXPORT jlong JNICALL
 Java_ai_lumen_app_engine_NativeEngine_create(JNIEnv* env, jclass, jint vocab, jint d_model,
                                              jint heads, jint layers, jint block, jint mlp,
                                              jfloat dropout, jboolean tie, jlong seed) {
+  try {  // no C++ exception may escape into the JVM
+
   auto* s = new Session();
   s->cfg.vocab_size = vocab;
   s->cfg.d_model = d_model;
@@ -130,17 +165,39 @@ Java_ai_lumen_app_engine_NativeEngine_create(JNIEnv* env, jclass, jint vocab, ji
   LOGI("session created: %s params=%lld", s->cfg.to_string().c_str(),
        static_cast<long long>(s->model->num_params()));
   return reinterpret_cast<jlong>(s);
+  } catch (const std::exception& e) {
+    set_error(e.what());
+    LOGE("%s failed: %s", __func__, e.what());
+    return 0;
+  } catch (...) {
+    set_error("unknown native error");
+    return 0;
+  }
 }
 
 JNIEXPORT void JNICALL
 Java_ai_lumen_app_engine_NativeEngine_destroy(JNIEnv*, jclass, jlong h) {
-  delete session(h);
+  try {
+    delete session(h);
+  } catch (...) {  // destructors must not throw out of here either
+    set_error("session destruction failed");
+  }
 }
 
 JNIEXPORT jlong JNICALL
 Java_ai_lumen_app_engine_NativeEngine_paramCount(JNIEnv*, jclass, jlong h) {
+  try {  // no C++ exception may escape into the JVM
+
   auto* s = session(h);
   return s && s->model ? static_cast<jlong>(s->model->num_params()) : 0;
+  } catch (const std::exception& e) {
+    set_error(e.what());
+    LOGE("%s failed: %s", __func__, e.what());
+    return 0;
+  } catch (...) {
+    set_error("unknown native error");
+    return 0;
+  }
 }
 
 // ------------------------------------------------------------------- corpus
@@ -150,6 +207,8 @@ Java_ai_lumen_app_engine_NativeEngine_paramCount(JNIEnv*, jclass, jlong h) {
 JNIEXPORT jdoubleArray JNICALL
 Java_ai_lumen_app_engine_NativeEngine_loadCorpus(JNIEnv* env, jclass, jlong h, jstring text,
                                                  jint vocab_size, jfloat val_frac) {
+  try {  // no C++ exception may escape into the JVM
+
   auto* s = session(h);
   if (!s) return nullptr;
   const std::string corpus = jstr(env, text);
@@ -169,6 +228,14 @@ Java_ai_lumen_app_engine_NativeEngine_loadCorpus(JNIEnv* env, jclass, jlong h, j
   std::vector<double> out{static_cast<double>(s->train.size()), static_cast<double>(s->val.size()),
                           static_cast<double>(s->tokenizer.vocab_size()), bpt};
   return to_jdouble_array(env, out);
+  } catch (const std::exception& e) {
+    set_error(e.what());
+    LOGE("%s failed: %s", __func__, e.what());
+    return nullptr;
+  } catch (...) {
+    set_error("unknown native error");
+    return nullptr;
+  }
 }
 
 // ------------------------------------------------------------------ training
@@ -177,6 +244,8 @@ JNIEXPORT jdoubleArray JNICALL
 Java_ai_lumen_app_engine_NativeEngine_trainChunk(JNIEnv* env, jclass, jlong h, jint steps,
                                                  jint batch, jint seq_len, jfloat lr,
                                                  jfloat grad_clip, jint total_steps) {
+  try {  // no C++ exception may escape into the JVM
+
   auto* s = session(h);
   if (!s || !s->model || s->train.size() < seq_len + 2) return nullptr;
   batch = std::min(batch, kMaxBatch);
@@ -205,11 +274,21 @@ Java_ai_lumen_app_engine_NativeEngine_trainChunk(JNIEnv* env, jclass, jlong h, j
   std::vector<double> out{last_loss, gnorm, static_cast<double>(s->state.step),
                           static_cast<double>(s->state.tokens_seen)};
   return to_jdouble_array(env, out);
+  } catch (const std::exception& e) {
+    set_error(e.what());
+    LOGE("%s failed: %s", __func__, e.what());
+    return nullptr;
+  } catch (...) {
+    set_error("unknown native error");
+    return nullptr;
+  }
 }
 
 JNIEXPORT jdouble JNICALL
 Java_ai_lumen_app_engine_NativeEngine_validate(JNIEnv*, jclass, jlong h, jint batch, jint seq_len,
                                                jint max_batches) {
+  try {  // no C++ exception may escape into the JVM
+
   auto* s = session(h);
   if (!s || !s->model || s->val.size() < seq_len + 2) return -1.0;
   auto batches = s->val.sequential_batches(std::min(batch, kMaxBatch), std::min(seq_len, kMaxSeq));
@@ -223,6 +302,14 @@ Java_ai_lumen_app_engine_NativeEngine_validate(JNIEnv*, jclass, jlong h, jint ba
   }
   s->model->set_training(true);
   return used ? total / used : -1.0;
+  } catch (const std::exception& e) {
+    set_error(e.what());
+    LOGE("%s failed: %s", __func__, e.what());
+    return -1.0;
+  } catch (...) {
+    set_error("unknown native error");
+    return -1.0;
+  }
 }
 
 // ---------------------------------------------------------------- inference
@@ -230,6 +317,8 @@ JNIEXPORT jstring JNICALL
 Java_ai_lumen_app_engine_NativeEngine_generate(JNIEnv* env, jclass, jlong h, jstring prompt,
                                                jint max_tokens, jfloat temperature, jint top_k,
                                                jlong seed) {
+  try {  // no C++ exception may escape into the JVM
+
   auto* s = session(h);
   if (!s || !s->model) return env->NewStringUTF("");
   std::vector<int> ids = s->tokenizer.encode(jstr(env, prompt));
@@ -240,11 +329,21 @@ Java_ai_lumen_app_engine_NativeEngine_generate(JNIEnv* env, jclass, jlong h, jst
   s->model->set_training(false);
   const auto out = s->model->generate(ids, limit, temperature, top_k, rng);
   return env->NewStringUTF(s->tokenizer.decode(out).c_str());
+  } catch (const std::exception& e) {
+    set_error(e.what());
+    LOGE("%s failed: %s", __func__, e.what());
+    return nullptr;
+  } catch (...) {
+    set_error("unknown native error");
+    return nullptr;
+  }
 }
 
 // -------------------------------------------------------------- persistence
 JNIEXPORT jboolean JNICALL
 Java_ai_lumen_app_engine_NativeEngine_save(JNIEnv* env, jclass, jlong h, jstring path) {
+  try {  // no C++ exception may escape into the JVM
+
   auto* s = session(h);
   if (!s || !s->model) return JNI_FALSE;
   try {
@@ -256,10 +355,20 @@ Java_ai_lumen_app_engine_NativeEngine_save(JNIEnv* env, jclass, jlong h, jstring
     LOGE("save failed: %s", e.what());
     return JNI_FALSE;
   }
+  } catch (const std::exception& e) {
+    set_error(e.what());
+    LOGE("%s failed: %s", __func__, e.what());
+    return JNI_FALSE;
+  } catch (...) {
+    set_error("unknown native error");
+    return JNI_FALSE;
+  }
 }
 
 JNIEXPORT jboolean JNICALL
 Java_ai_lumen_app_engine_NativeEngine_load(JNIEnv* env, jclass, jlong h, jstring path) {
+  try {  // no C++ exception may escape into the JVM
+
   auto* s = session(h);
   if (!s) return JNI_FALSE;
   try {
@@ -273,6 +382,14 @@ Java_ai_lumen_app_engine_NativeEngine_load(JNIEnv* env, jclass, jlong h, jstring
     LOGE("load failed: %s", e.what());
     return JNI_FALSE;
   }
+  } catch (const std::exception& e) {
+    set_error(e.what());
+    LOGE("%s failed: %s", __func__, e.what());
+    return JNI_FALSE;
+  } catch (...) {
+    set_error("unknown native error");
+    return JNI_FALSE;
+  }
 }
 
 // ------------------------------------------------------------ quantisation
@@ -281,12 +398,22 @@ Java_ai_lumen_app_engine_NativeEngine_load(JNIEnv* env, jclass, jlong h, jstring
 // caller can immediately re-validate and measure the real accuracy cost.
 JNIEXPORT jdoubleArray JNICALL
 Java_ai_lumen_app_engine_NativeEngine_quantize(JNIEnv* env, jclass, jlong h, jint bits) {
+  try {  // no C++ exception may escape into the JVM
+
   auto* s = session(h);
   if (!s || !s->model) return nullptr;
   const ModelQuantReport r = quantize_model_inplace(*s->model, bits);
   std::vector<double> out{static_cast<double>(r.matrices), r.mean_rel_frobenius,
                           r.max_rel_frobenius, r.f32_weight_mb, r.int8_weight_mb};
   return to_jdouble_array(env, out);
+  } catch (const std::exception& e) {
+    set_error(e.what());
+    LOGE("%s failed: %s", __func__, e.what());
+    return nullptr;
+  } catch (...) {
+    set_error("unknown native error");
+    return nullptr;
+  }
 }
 
 // ---------------------------------------------------------- package export
@@ -294,6 +421,8 @@ Java_ai_lumen_app_engine_NativeEngine_quantize(JNIEnv* env, jclass, jlong h, jin
 // unit-tested for bit-exact round-trips; the JNI layer only moves bytes.
 JNIEXPORT jlong JNICALL
 Java_ai_lumen_app_engine_NativeEngine_exportModel(JNIEnv* env, jclass, jlong h, jstring path) {
+  try {  // no C++ exception may escape into the JVM
+
   auto* s = session(h);
   if (!s || !s->model) return -1;
   try {
@@ -306,10 +435,20 @@ Java_ai_lumen_app_engine_NativeEngine_exportModel(JNIEnv* env, jclass, jlong h, 
     LOGE("export failed: %s", e.what());
     return -1;
   }
+  } catch (const std::exception& e) {
+    set_error(e.what());
+    LOGE("%s failed: %s", __func__, e.what());
+    return 0;
+  } catch (...) {
+    set_error("unknown native error");
+    return 0;
+  }
 }
 
 JNIEXPORT jboolean JNICALL
 Java_ai_lumen_app_engine_NativeEngine_importModel(JNIEnv* env, jclass, jlong h, jstring path) {
+  try {  // no C++ exception may escape into the JVM
+
   auto* s = session(h);
   if (!s) return JNI_FALSE;
   try {
@@ -326,12 +465,22 @@ Java_ai_lumen_app_engine_NativeEngine_importModel(JNIEnv* env, jclass, jlong h, 
     LOGE("import failed: %s", e.what());
     return JNI_FALSE;
   }
+  } catch (const std::exception& e) {
+    set_error(e.what());
+    LOGE("%s failed: %s", __func__, e.what());
+    return JNI_FALSE;
+  } catch (...) {
+    set_error("unknown native error");
+    return JNI_FALSE;
+  }
 }
 
 // -------------------------------------------------------------- benchmarks
 JNIEXPORT jdoubleArray JNICALL
 Java_ai_lumen_app_engine_NativeEngine_bench(JNIEnv* env, jclass, jlong h, jint matmul_size,
                                             jint iters) {
+  try {  // no C++ exception may escape into the JVM
+
   std::vector<double> out;
   const BenchRow m = bench_matmul(std::max(16, matmul_size), std::max(1, iters));
   out.push_back(m.ms);
@@ -345,6 +494,14 @@ Java_ai_lumen_app_engine_NativeEngine_bench(JNIEnv* env, jclass, jlong h, jint m
   }
   out.push_back(peak_rss_mb());
   return to_jdouble_array(env, out);
+  } catch (const std::exception& e) {
+    set_error(e.what());
+    LOGE("%s failed: %s", __func__, e.what());
+    return nullptr;
+  } catch (...) {
+    set_error("unknown native error");
+    return nullptr;
+  }
 }
 
 }  // extern "C"

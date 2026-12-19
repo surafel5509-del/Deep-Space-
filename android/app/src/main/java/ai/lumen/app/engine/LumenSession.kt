@@ -57,30 +57,52 @@ data class TrainProgress(
  * Pausing is implicit: the UI cancels the coroutine between chunks, so the
  * session keeps its weights and the loop can resume exactly where it stopped.
  */
+/** A native call failed. The message comes from the engine, not from Kotlin. */
+class LumenNativeException(val operation: String, detail: String) :
+    IllegalStateException(if (detail.isBlank()) "$operation failed" else "$operation: $detail")
+
 class LumenSession(private val config: LumenConfig, seed: Long = 1337L) : AutoCloseable {
 
-    private var handle: Long = NativeEngine.create(
-        config.vocabSize, config.dModel, config.heads, config.layers,
-        config.block, config.mlpMult, config.dropout, config.tieEmbeddings, seed,
-    )
+    private val handle: Long
 
     init {
-        require(handle != 0L) {
-            "native session refused this configuration (parameter budget exceeded)"
+        // System.loadLibrary failures surface as UnsatisfiedLinkError, which is
+        // an Error, not an Exception -- uncaught it kills the process with no
+        // message. Convert it into something the UI can print.
+        handle = try {
+            NativeEngine.create(
+                config.vocabSize, config.dModel, config.heads, config.layers,
+                config.block, config.mlpMult, config.dropout, config.tieEmbeddings, seed,
+            )
+        } catch (e: Throwable) {
+            throw LumenNativeException("loading liblumen.so", e.message ?: e.toString())
         }
+        if (handle == 0L) {
+            throw LumenNativeException("creating session", NativeEngine.lastError())
+        }
+    }
+
+    /** Runs a native call and turns a failure into a readable exception. */
+    private inline fun <T> native(operation: String, block: () -> T?): T {
+        val value = try {
+            block()
+        } catch (e: Throwable) {
+            throw LumenNativeException(operation, e.message ?: e.toString())
+        } ?: throw LumenNativeException(operation, NativeEngine.lastError())
+        return value
     }
 
     val paramCount: Long get() = NativeEngine.paramCount(handle)
 
-    fun loadCorpus(text: String, vocabSize: Int, valFrac: Float = 0.05f): CorpusStats? =
-        NativeEngine.loadCorpus(handle, text, vocabSize, valFrac)?.let {
-            CorpusStats(
-                trainTokens = it[0].toInt(),
-                valTokens = it[1].toInt(),
-                vocabSize = it[2].toInt(),
-                bytesPerToken = it[3],
-            )
-        }
+    fun loadCorpus(text: String, vocabSize: Int, valFrac: Float = 0.05f): CorpusStats {
+        val stats = native("loading corpus") { NativeEngine.loadCorpus(handle, text, vocabSize, valFrac) }
+        return CorpusStats(
+            trainTokens = stats[0].toInt(),
+            valTokens = stats[1].toInt(),
+            vocabSize = stats[2].toInt(),
+            bytesPerToken = stats[3],
+        )
+    }
 
     /**
      * Trains in chunks on the CPU dispatcher. [onProgress] is invoked after
@@ -95,10 +117,14 @@ class LumenSession(private val config: LumenConfig, seed: Long = 1337L) : AutoCl
         while (step < settings.totalSteps) {
             currentCoroutineContext().ensureActive()
             val chunk = minOf(settings.stepsPerChunk, settings.totalSteps - step)
-            val r = NativeEngine.trainChunk(
-                handle, chunk, settings.batchSize, settings.seqLen,
-                settings.learningRate, settings.gradClip, settings.totalSteps,
-            ) ?: break
+            // A failure here used to exit the loop silently; it now reports the
+            // engine's message so the UI can show why training stopped.
+            val r = native("training") {
+                NativeEngine.trainChunk(
+                    handle, chunk, settings.batchSize, settings.seqLen,
+                    settings.learningRate, settings.gradClip, settings.totalSteps,
+                )
+            }
             step = r[2].toInt()
 
             val valLoss = if (step % 100 < settings.stepsPerChunk) {
@@ -126,7 +152,9 @@ class LumenSession(private val config: LumenConfig, seed: Long = 1337L) : AutoCl
 
     fun generate(prompt: String, maxTokens: Int = 300, temperature: Float = 0.8f,
                  topK: Int = 40, seed: Long = 7L): String =
-        NativeEngine.generate(handle, prompt, maxTokens, temperature, topK, seed)
+        native("generating text") {
+            NativeEngine.generate(handle, prompt, maxTokens, temperature, topK, seed)
+        }
 
     fun save(file: File): Boolean = NativeEngine.save(handle, file.absolutePath)
     fun load(file: File): Boolean = NativeEngine.load(handle, file.absolutePath)

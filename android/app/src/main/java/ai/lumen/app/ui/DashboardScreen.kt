@@ -20,6 +20,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import ai.lumen.app.LumenApp
+import ai.lumen.app.engine.EngineSelfTest
 import ai.lumen.app.engine.HardwareProfile
 import ai.lumen.app.engine.NativeEngine
 
@@ -27,8 +29,19 @@ import ai.lumen.app.engine.NativeEngine
 fun DashboardScreen(modifier: Modifier = Modifier) {
     val context = LocalContext.current
     var profile by remember { mutableStateOf<HardwareProfile?>(null) }
+    var version by remember { mutableStateOf("engine: checking…") }
+    var selfTest by remember { mutableStateOf<EngineSelfTest.Result?>(null) }
+    var crash by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(Unit) { profile = HardwareProfile.read(context) }
+    LaunchedEffect(Unit) {
+        profile = HardwareProfile.read(context)
+        // Anything at the JNI boundary can fail on a specific device: report it
+        // instead of crashing on the first screen.
+        version = runCatching { NativeEngine.version() }
+            .getOrElse { "engine unavailable: ${it.message}" }
+        crash = LumenApp.lastCrash(context)
+        selfTest = EngineSelfTest.run()
+    }
 
     Column(
         modifier = modifier.padding(16.dp).verticalScroll(rememberScrollState()),
@@ -36,10 +49,36 @@ fun DashboardScreen(modifier: Modifier = Modifier) {
     ) {
         Text("PROJECT LUMEN AI", style = MaterialTheme.typography.headlineSmall)
         Text(
-            NativeEngine.version(),
+            version,
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+
+        selfTest?.let { t ->
+            InfoCard(if (t.ok) "Engine self-test: passed (${t.millis} ms)" else "Engine self-test: FAILED") {
+                Text(
+                    t.message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (t.ok) MaterialTheme.colorScheme.onSurface
+                    else MaterialTheme.colorScheme.error,
+                )
+            }
+        }
+
+        crash?.let { trace ->
+            InfoCard("Previous crash (this is why the app died last time)") {
+                Text(
+                    trace.takeLast(1200),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                androidx.compose.material3.TextButton(
+                    onClick = {
+                        LumenApp.clearCrash(context)
+                        crash = null
+                    },
+                ) { Text("Clear") }
+            }
+        }
 
         profile?.let { p ->
             InfoCard("Hardware profile") {

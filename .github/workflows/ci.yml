@@ -175,6 +175,35 @@ jobs:
           path: android-build.log
           if-no-files-found: ignore
 
+      # The native library must not depend on a C++ runtime that is not in the
+      # APK: a missing libc++_shared.so makes System.loadLibrary fail on the
+      # device with no message, which is indistinguishable from a crash.
+      - name: Native library dependencies
+        run: |
+          set -euo pipefail
+          APK=$(find android -name "*release*.apk" | head -1)
+          rm -rf /tmp/apkx && mkdir -p /tmp/apkx
+          unzip -q "$APK" 'lib/*' -d /tmp/apkx
+          READELF=$(ls "$SDK"/ndk/*/toolchains/llvm/prebuilt/*/bin/llvm-readelf 2>/dev/null | head -1)
+          for SO in /tmp/apkx/lib/*/liblumen.so; do
+            echo "--- $SO ---"
+            "$READELF" -d "$SO" | grep NEEDED \
+              | sed 's/^/  /' \
+              | while IFS= read -r line; do echo "::notice::$(echo "$SO" | cut -d/ -f4): $line"; done
+          done
+          if [ -z "$(ls /tmp/apkx/lib 2>/dev/null)" ]; then
+            echo "::error::no native libraries packaged in the APK"
+            exit 1
+          fi
+
+      - name: Bundled assets present
+        run: |
+          set -euo pipefail
+          APK=$(find android -name "*release*.apk" | head -1)
+          unzip -l "$APK" | grep -E "assets/sample_corpus.txt" \
+            || { echo "::error::the bundled training corpus is missing from the APK"; exit 1; }
+          echo "::notice::bundled corpus present in the APK"
+
       - name: APK size and contents
         run: |
           set -euo pipefail

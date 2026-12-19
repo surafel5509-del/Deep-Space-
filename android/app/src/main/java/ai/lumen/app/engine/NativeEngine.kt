@@ -15,6 +15,13 @@ object NativeEngine {
 
     external fun version(): String
 
+    /**
+     * Message from the last native failure, or "" if the last call succeeded.
+     * The C++ side never lets an exception cross the boundary (an uncaught one
+     * terminates the process), so failures arrive here instead of as a crash.
+     */
+    external fun lastError(): String
+
     external fun create(
         vocab: Int, dModel: Int, heads: Int, layers: Int, block: Int, mlp: Int,
         dropout: Float, tieEmbeddings: Boolean, seed: Long,

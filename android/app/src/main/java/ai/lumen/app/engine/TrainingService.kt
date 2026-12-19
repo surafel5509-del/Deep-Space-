@@ -8,6 +8,8 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -17,19 +19,15 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import java.io.File
 
 /**
  * Foreground service that keeps a training run alive when the app is
- * backgrounded.
+ * backgrounded, and a partial wake lock so a sleeping screen cannot suspend the
+ * CPU mid-run.
  *
- * Why this exists: Android may kill a background process at any time, and a
- * phone is exactly where a user will switch away during a long run. Training is
- * already chunked (see LumenSession.train), so at most one chunk is lost on
- * death — but a foreground service removes the death in the first place.
- *
- * State is exposed through [TrainingController], a process-wide singleton the
- * UI observes. There is deliberately no binder: the service is a lifetime
- * wrapper, not an API surface.
+ * Every failure inside the run is caught and published to
+ * [TrainingController.error]: the app reports what broke instead of dying.
  */
 class TrainingService : Service() {
 
@@ -40,22 +38,41 @@ class TrainingService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         createChannel()
-        startForeground(NOTIFICATION_ID, notification("Training LUMEN LITE…", 0))
-
+        startForeground(NOTIFICATION_ID, notification("Starting…", 0))
         if (job?.isActive == true) return START_STICKY
+
+        val request = TrainingController.request.value
+        if (request == null) {
+            stopSelf()
+            return START_STICKY
+        }
+
         job = scope.launch {
-            val request = TrainingController.request.value ?: return@launch stopSelf()
-            val session = LumenSession(request.config, request.seed)
+            val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+            val wake = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "lumen:training")
+            wake.setReferenceCounted(false)
+            wake.acquire(60 * 60 * 1000L)  // hard cap: one hour
+            TrainingController.error.value = null
             try {
+                val session = LumenSession(request.config, request.seed)
                 TrainingController.session.value = session
-                session.loadCorpus(request.corpus, request.config.vocabSize, request.valFrac)
-                session.train(request.settings) { p ->
-                    TrainingController.progress.value = p
-                    updateNotification(p)
+                try {
+                    session.loadCorpus(request.corpus, request.config.vocabSize, request.valFrac)
+                    session.train(request.settings) { p ->
+                        TrainingController.progress.value = p
+                        updateNotification(p)
+                    }
+                    val saved = session.save(request.outputFile)
+                    TrainingController.result.value = if (saved) session.paramCount else -1L
+                    if (!saved) TrainingController.error.value = "training finished but saving failed"
+                } finally {
+                    session.close()
                 }
-                TrainingController.result.value =
-                    if (session.save(request.outputFile)) session.paramCount else -1L
+            } catch (e: Throwable) {
+                Log.e(TAG, "training failed", e)
+                TrainingController.error.value = e.message ?: e.toString()
             } finally {
+                if (wake.isHeld) wake.release()
                 TrainingController.session.value = null
                 TrainingController.running.value = false
                 stopSelf()
@@ -72,13 +89,11 @@ class TrainingService : Service() {
 
     private fun updateNotification(p: TrainProgress) {
         val mgr = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val text = "step ${p.step}/${p.totalSteps} · loss ${"%.3f".format(p.loss)} · " +
+            "ppl ${"%.1f".format(p.perplexity)}"
         mgr.notify(
             NOTIFICATION_ID,
-            notification(
-                "step ${p.step}/${p.totalSteps} · loss %.3f · ppl %.1f"
-                    .format(p.loss, p.perplexity),
-                (100 * p.step / p.totalSteps.coerceAtLeast(1)),
-            ),
+            notification(text, (100 * p.step / p.totalSteps.coerceAtLeast(1))),
         )
     }
 
@@ -102,6 +117,7 @@ class TrainingService : Service() {
     }
 
     companion object {
+        private const val TAG = "LumenTraining"
         private const val CHANNEL_ID = "lumen_training"
         private const val NOTIFICATION_ID = 42
 
@@ -128,7 +144,7 @@ object TrainingController {
         val corpus: String,
         val valFrac: Float,
         val seed: Long,
-        val outputFile: java.io.File,
+        val outputFile: File,
     )
 
     val request = MutableStateFlow<Request?>(null)
@@ -137,6 +153,14 @@ object TrainingController {
     val session = MutableStateFlow<LumenSession?>(null)
     /** Parameter count of the saved model, or -1 if saving failed. */
     val result = MutableStateFlow<Long?>(null)
+    /** Human-readable failure message, if the run died. */
+    val error = MutableStateFlow<String?>(null)
 
     fun observeProgress(): StateFlow<TrainProgress?> = progress
+
+    fun reset() {
+        progress.value = null
+        result.value = null
+        error.value = null
+    }
 }
