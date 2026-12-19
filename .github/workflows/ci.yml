@@ -140,7 +140,7 @@ jobs:
         working-directory: android
         run: |
           set +e
-          gradle :app:assembleDebug --stacktrace --no-daemon 2>&1 | tee /tmp/build.log
+          gradle :app:assembleDebug :app:assembleRelease --stacktrace --no-daemon 2>&1 | tee /tmp/build.log
           code=${PIPESTATUS[0]}
           if [ "$code" -ne 0 ]; then
             grep -E "^e: |error:|^\* What went wrong|Execution failed|Caused by:|FAILURE:" /tmp/build.log \
@@ -163,12 +163,13 @@ jobs:
       - name: APK size and contents
         run: |
           set -euo pipefail
-          APK=$(find android -name "*.apk" | head -1)
-          SIZE=$(du -h "$APK" | cut -f1)
-          LIBS=$(unzip -l "$APK" | grep -oE "lib/[a-z0-9_-]+/liblumen\.so" | tr '\n' ' ')
-          DEX=$(unzip -l "$APK" | grep -cE "classes.*\.dex" || true)
-          echo "::notice::APK $SIZE with $DEX dex file(s), native libs: $LIBS"
-          unzip -l "$APK" | grep -E "liblumen|classes" || true
+          find android -name "*.apk" -exec ls -lh {} \;
+          for APK in $(find android -name "*.apk"); do
+            SIZE=$(du -h "$APK" | cut -f1)
+            LIBS=$(unzip -l "$APK" | grep -oE "lib/[a-z0-9_-]+/liblumen\.so" | tr '\n' ' ')
+            DEX=$(unzip -l "$APK" | grep -cE "classes.*\.dex" || true)
+            echo "::notice::$(basename "$APK") $SIZE | dex=$DEX | $LIBS"
+          done
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
