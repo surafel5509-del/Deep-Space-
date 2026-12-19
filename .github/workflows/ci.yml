@@ -186,6 +186,23 @@ jobs:
             echo "::notice::$(basename "$APK") $SIZE | dex=$DEX | $LIBS"
           done
 
+      # Prove what is inside the artefact rather than trusting the build config:
+      # minSdk, versionCode and the ABI list the installer will check.
+      - name: Inspect the APKs (manifest + signature)
+        run: |
+          set -euo pipefail
+          AAPT=$(ls "$SDK"/build-tools/*/aapt2 2>/dev/null | head -1)
+          APKSIGNER=$(ls "$SDK"/build-tools/*/apksigner 2>/dev/null | head -1)
+          for APK in $(find android -name "*.apk"); do
+            echo "--- $(basename "$APK") ---"
+            "$AAPT" dump badging "$APK" \
+              | grep -E "^package:|sdkVersion|targetSdkVersion|native-code" \
+              | while IFS= read -r line; do echo "::notice::$(basename "$APK"): $line"; done
+            "$APKSIGNER" verify --print-certs "$APK" 2>/dev/null \
+              | grep -E "Signer #1 certificate DN|SHA-256 digest" | head -2 \
+              | while IFS= read -r line; do echo "::notice::$(basename "$APK"): $line"; done
+          done
+
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:

@@ -24,8 +24,8 @@ variants and uploads them as the `lumen-apk` artifact:
 
 | Variant | Size | dex files | Native libs |
 |---|---|---|---|
-| `app-release.apk` (minified, debug-signed) | **3.4 MB** | 1 | `arm64-v8a`, `x86_64` `liblumen.so` |
-| `app-debug.apk` | 17 MB | 7 | same |
+| `app-release.apk` (minified, dev-signed) | **4.2 MB** | 1 | `arm64-v8a`, `armeabi-v7a`, `x86_64` |
+| `app-debug.apk` | 18 MB | 7 | same |
 
 Download it from the repository's **Actions → CI → latest run → Artifacts → lumen-apk**
 (GitHub requires a login for artifacts, so the file is not committed to the repo).

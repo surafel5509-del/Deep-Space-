@@ -82,8 +82,9 @@ automate.
   (max |Δlogit| 1.19e-06), documentation generated from measurements, reproducible
   experiments, portable model packages.
 - **APK: built in CI.** `.github/workflows/ci.yml` compiles the app (JDK 17, SDK 34, NDK,
-  Gradle 8.7) and uploads `lumen-apk` on every push: `app-release.apk` is **3.4 MB**
-  (minified, 1 dex, arm64-v8a + x86_64) and `app-debug.apk` is 17 MB. The engine job runs the full test suite
+  Gradle 8.7) and uploads `lumen-apk` on every push: `app-release.apk` is **4.2 MB**
+  (minified, 1 dex, arm64-v8a + armeabi-v7a + x86_64, minSdk 24) and
+  `app-debug.apk` is 18 MB. The engine job runs the full test suite
   and an end-to-end CLI smoke run in the same workflow.
 - **Missing:** anything that needs a device or emulator — launching the app, executing the
   JNI bridge, on-device benchmarks, thermal behaviour. A compile is not a device test, and
