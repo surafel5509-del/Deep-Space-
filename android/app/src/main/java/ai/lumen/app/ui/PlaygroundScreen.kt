@@ -74,7 +74,7 @@ fun PlaygroundScreen(modifier: Modifier = Modifier) {
                 busy = true
                 scope.launch {
                     output = withContext(Dispatchers.Default) {
-                        val modelFile = File(context.filesDir).listFiles()
+                        val modelFile = context.filesDir.listFiles()
                             ?.filter { it.name.endsWith(".lumen") }
                             ?.maxByOrNull { it.lastModified() }
                         if (modelFile == null) {

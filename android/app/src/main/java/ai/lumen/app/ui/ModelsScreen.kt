@@ -49,7 +49,7 @@ fun ModelsScreen(modifier: Modifier = Modifier) {
 
     val experiments = remember { store.recentExperiments() }
     val files = remember {
-        File(context.filesDir).listFiles()
+        context.filesDir.listFiles()
             ?.filter { it.name.endsWith(".lumen") }
             ?.sortedByDescending { it.lastModified() }
             ?: emptyList()
