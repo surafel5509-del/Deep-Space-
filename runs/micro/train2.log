@@ -1,0 +1,37 @@
+[cli] tokens train=663213 val=34906 | vocab=512 d_model=64 heads=4 layers=2 block=64 mlp=4 dropout=0.00 tie=1
+[cli] params 135808 | weights+grads+adam 2.07 MiB
+[trainer] resumed from runs/micro/ckpt.pt at step 600 (tokens 614400)
+[step  650] loss 3.1038 lr 0.00230 gnorm 0.654 tok 665600
+[step  700] loss 3.0706 lr 0.00218 gnorm 0.657 tok 716800
+[step  750] loss 3.0102 lr 0.00206 gnorm 0.689 tok 768000
+[step  800] loss 2.9698 lr 0.00193 gnorm 0.717 tok 819200
+[step  800] val loss 2.9789 ppl 19.67
+[step  850] loss 2.9369 lr 0.00180 gnorm 0.760 tok 870400
+[step  900] loss 2.8934 lr 0.00167 gnorm 0.683 tok 921600
+[step  950] loss 2.8674 lr 0.00154 gnorm 0.675 tok 972800
+[step 1000] loss 2.8191 lr 0.00141 gnorm 0.652 tok 1024000
+[step 1000] val loss 2.8314 ppl 16.97
+[step 1050] loss 2.8051 lr 0.00127 gnorm 0.704 tok 1075200
+[step 1100] loss 2.7812 lr 0.00115 gnorm 0.688 tok 1126400
+[step 1150] loss 2.7679 lr 0.00102 gnorm 0.684 tok 1177600
+[step 1200] loss 2.7258 lr 0.00090 gnorm 0.680 tok 1228800
+[step 1200] val loss 2.7159 ppl 15.12
+[step 1250] loss 2.7245 lr 0.00078 gnorm 0.674 tok 1280000
+[step 1300] loss 2.6927 lr 0.00067 gnorm 0.677 tok 1331200
+[step 1350] loss 2.6571 lr 0.00057 gnorm 0.682 tok 1382400
+[step 1400] loss 2.6499 lr 0.00048 gnorm 0.712 tok 1433600
+[step 1400] val loss 2.6545 ppl 14.22
+[step 1450] loss 2.6365 lr 0.00039 gnorm 0.645 tok 1484800
+[step 1500] loss 2.6141 lr 0.00032 gnorm 0.665 tok 1536000
+[step 1550] loss 2.6160 lr 0.00025 gnorm 0.681 tok 1587200
+[step 1600] loss 2.6057 lr 0.00020 gnorm 0.839 tok 1638400
+[step 1600] val loss 2.6081 ppl 13.57
+[step 1650] loss 2.5577 lr 0.00016 gnorm 0.686 tok 1689600
+[step 1700] loss 2.5427 lr 0.00012 gnorm 0.631 tok 1740800
+[step 1750] loss 2.5489 lr 0.00011 gnorm 0.646 tok 1792000
+[step 1800] loss 2.5312 lr 0.00010 gnorm 0.686 tok 1843200
+[step 1800] val loss 2.5215 ppl 12.45
+
+[cli] steps 1800 | loss 3.0172 -> 2.4960 | best val 2.5215 | 438.9s | 4199 tok/s
+
+[cli] sample written to runs/micro/sample.txt

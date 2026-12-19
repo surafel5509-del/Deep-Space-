@@ -1,0 +1,50 @@
+package ai.lumen.app.engine
+
+/**
+ * Raw JNI surface. Every method here maps 1:1 to a function in
+ * app/src/main/cpp/lumen_jni.cpp; nothing in this file contains logic.
+ *
+ * The native side keeps one session per handle (a `long`). Sessions own the
+ * model, optimizer, tokenizer and datasets, so the Kotlin layer only moves
+ * small arrays across the boundary.
+ */
+object NativeEngine {
+    init {
+        System.loadLibrary("lumen")
+    }
+
+    external fun version(): String
+
+    external fun create(
+        vocab: Int, dModel: Int, heads: Int, layers: Int, block: Int, mlp: Int,
+        dropout: Float, tieEmbeddings: Boolean, seed: Long,
+    ): Long
+
+    external fun destroy(handle: Long)
+    external fun paramCount(handle: Long): Long
+
+    /** Returns [trainTokens, valTokens, vocabSize, bytesPerToken]. */
+    external fun loadCorpus(
+        handle: Long, text: String, vocabSize: Int, valFrac: Float,
+    ): DoubleArray?
+
+    /** Returns [loss, gradNorm, step, tokensSeen]. */
+    external fun trainChunk(
+        handle: Long, steps: Int, batch: Int, seqLen: Int, lr: Float,
+        gradClip: Float, totalSteps: Int,
+    ): DoubleArray?
+
+    external fun validate(
+        handle: Long, batch: Int, seqLen: Int, maxBatches: Int,
+    ): Double
+
+    external fun generate(
+        handle: Long, prompt: String, maxTokens: Int, temperature: Float, topK: Int, seed: Long,
+    ): String
+
+    external fun save(handle: Long, path: String): Boolean
+    external fun load(handle: Long, path: String): Boolean
+
+    /** Returns [matmulMs, matmulGflops, forwardMs, tokensPerSecond, trainMemMb, rssMb]. */
+    external fun bench(handle: Long, matmulSize: Int, iters: Int): DoubleArray?
+}

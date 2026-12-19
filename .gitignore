@@ -1,0 +1,28 @@
+# build outputs
+build/
+*.o
+*.so
+*.a
+
+# python
+__pycache__/
+*.pyc
+.pytest_cache/
+python/.pytest_cache/
+
+# training artefacts: keep metrics/samples/curves, ignore multi-MB checkpoints
+runs/**/*.pt
+runs/**/*.lumen
+runs/**/train.log
+
+# android
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/.idea/
+*.iml
+
+# editors / os
+.DS_Store
+*.swp
