@@ -65,6 +65,8 @@ position embeddings (RoPE), which make the cache slideable; it is on the roadmap
 
 | Artefact | Size |
 |---|---|
+| `app-release.apk` (minified, arm64 + x86_64) | 3.4 MB |
+| `app-debug.apk` | 17 MB |
 | checkpoint `.pt` (weights + Adam + state) | 0.53 MiB |
 | portable package `.lumenpkg` (tokenizer + weights + config) | 0.53 MiB |
 | quantised weight matrices | 0.375 MiB f32 → 0.094 MiB int8 → 0.070 MiB 6-bit → 0.047 MiB 4-bit |

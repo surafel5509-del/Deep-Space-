@@ -25,7 +25,7 @@ that do *not* work yet.
 | Byte-level BPE tokenizer, lossless on arbitrary bytes | **works** | round-trip tests including invalid UTF-8 |
 | Weight-only int8 quantization with measured error | **works** | per-row error bound tests; perplexity delta measured per run |
 | Independent NumPy re-implementation matching C++ logits | **works** | `python/tests/test_parity_cpp.py` (max Δlogit 1.2e-6) |
-| Android app (Compose UI + JNI onto the same engine) | **builds to an APK in CI** | `Android APK` job in `.github/workflows/ci.yml`; the APK is an artifact of every run |
+| Android app (Compose UI + JNI onto the same engine) | **builds to a 3.4 MB APK in CI** | `Android APK` job; `lumen-apk` artifact on every run (minified release + debug) |
 | KV-cache inference (O(T) per token instead of O(T²)) | **works** | ×24.31 faster (5,977 vs 246 tok/s), exact to 7.45e-08; `test_kv_cache.cpp` |
 | Cognitive modules: memory, retrieval, rule engine, calibration | **works as measured mechanisms** | `test_cognition.cpp`; the retrieval experiment returns a *negative* result, reported as such |
 | Single-file portable model package (`.lumenpkg`) | **works** | bit-exact round-trip, 0.53 MiB; `package_roundtrip_preserves_logits` |
@@ -75,6 +75,7 @@ cmake -S core -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j
 
 ./build/tests/lumen_tests            # 86 tests, 1113 assertions
+gh run watch                         # same suite + APK build on GitHub Actions
 ./build/lumen_cli bench              # measured GFLOP/s on *this* machine
 ./build/lumen_cli tokenizer --corpus data/sample/tinyshakespeare.txt --vocab 512 --dir runs/micro
 ./build/lumen_cli train   --dir runs/micro --corpus data/sample/tinyshakespeare.txt \

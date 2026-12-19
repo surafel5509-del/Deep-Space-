@@ -17,6 +17,25 @@ for mobile, which is what keeps the validated numerics and the shipped numerics 
 > Still **not** verified: anything that requires a device or an emulator (the app running, the
 > JNI bridge executing, thermal behaviour). Compiling is not the same as working.
 
+## 0. Getting the APK
+
+Every push runs `.github/workflows/ci.yml`, whose `Android APK` job builds both
+variants and uploads them as the `lumen-apk` artifact:
+
+| Variant | Size | dex files | Native libs |
+|---|---|---|---|
+| `app-release.apk` (minified, debug-signed) | **3.4 MB** | 1 | `arm64-v8a`, `x86_64` `liblumen.so` |
+| `app-debug.apk` | 17 MB | 7 | same |
+
+Download it from the repository's **Actions → CI → latest run → Artifacts → lumen-apk**
+(GitHub requires a login for artifacts, so the file is not committed to the repo).
+
+The release APK is signed with the debug key on purpose: it installs with
+`adb install app-release.apk` and makes no claim to be a store build. R8 runs with
+`proguard-rules.pro`, which keeps `NativeEngine` and every `native` method — renaming those
+would break JNI symbol lookup at runtime while still compiling, i.e. a bug that would only
+appear on a device.
+
 ## 1. Layout
 
 ```
