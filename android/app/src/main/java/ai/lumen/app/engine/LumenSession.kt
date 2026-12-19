@@ -63,7 +63,8 @@ class LumenNativeException(val operation: String, detail: String) :
 
 class LumenSession(private val config: LumenConfig, seed: Long = 1337L) : AutoCloseable {
 
-    private val handle: Long
+    @Volatile
+    private var handle: Long
 
     init {
         // System.loadLibrary failures surface as UnsatisfiedLinkError, which is

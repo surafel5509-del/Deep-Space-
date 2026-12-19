@@ -20,7 +20,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import ai.lumen.app.LumenApp
+import ai.lumen.app.LumenApplication
 import ai.lumen.app.engine.EngineSelfTest
 import ai.lumen.app.engine.HardwareProfile
 import ai.lumen.app.engine.NativeEngine
@@ -39,7 +39,7 @@ fun DashboardScreen(modifier: Modifier = Modifier) {
         // instead of crashing on the first screen.
         version = runCatching { NativeEngine.version() }
             .getOrElse { "engine unavailable: ${it.message}" }
-        crash = LumenApp.lastCrash(context)
+        crash = LumenApplication.lastCrash(context)
         selfTest = EngineSelfTest.run()
     }
 
@@ -73,7 +73,7 @@ fun DashboardScreen(modifier: Modifier = Modifier) {
                 )
                 androidx.compose.material3.TextButton(
                     onClick = {
-                        LumenApp.clearCrash(context)
+                        LumenApplication.clearCrash(context)
                         crash = null
                     },
                 ) { Text("Clear") }

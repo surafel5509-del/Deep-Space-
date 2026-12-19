@@ -14,10 +14,10 @@ import java.util.Locale
  *
  * Why: the app previously died with "LUMEN AI has stopped" and nothing else —
  * no message, no trace, nothing a user can report. The handler below writes the
- * trace, and [LumenApp.lastCrash] shows it inside the app on the next launch, so
+ * trace, and [LumenApplication.lastCrash] shows it inside the app on the next launch, so
  * a screenshot is enough to debug a device-only failure.
  */
-class LumenApp : Application() {
+class LumenApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
