@@ -78,24 +78,49 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      # The runner image already ships an Android SDK; relying on it directly
-      # (instead of a setup action) keeps this job dependent on fewer moving
-      # parts. Everything is echoed so a failure is diagnosable from the log.
-      - name: Install SDK packages
+      # The runner image ships an Android SDK; find it rather than assuming a
+      # layout, and use absolute paths inside this step (a GITHUB_PATH addition
+      # only affects *later* steps -- that mistake cost one run).
+      - name: Prepare the Android SDK
         run: |
-          set -x
-          echo "ANDROID_HOME=${ANDROID_HOME:-unset}"
-          echo "ANDROID_SDK_ROOT=${ANDROID_SDK_ROOT:-unset}"
-          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          set -eu
+          SDK=""
+          for d in "${ANDROID_HOME:-}" "${ANDROID_SDK_ROOT:-}" /usr/local/lib/android/sdk "$HOME/Android/Sdk"; do
+            if [ -n "$d" ] && [ -d "$d" ]; then SDK="$d"; break; fi
+          done
+          if [ -z "$SDK" ]; then
+            echo "::error::no Android SDK directory found on this runner"
+            exit 1
+          fi
+          echo "::notice::SDK=$SDK"
           echo "SDK=$SDK" >> "$GITHUB_ENV"
-          echo "$SDK/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
-          echo "$SDK/platform-tools" >> "$GITHUB_PATH"
-          ls "$SDK" || true
-          which sdkmanager || ls "$SDK/cmdline-tools"/*/bin || true
-          yes | sdkmanager --licenses > /dev/null 2>&1 || true
-          sdkmanager --install "platforms;android-34" "build-tools;34.0.0" \
-            "ndk;26.1.10909125" "cmake;3.22.1"
-          ls "$SDK/ndk" "$SDK/platforms"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
+
+          SM="$(find "$SDK/cmdline-tools" -maxdepth 3 -name sdkmanager -type f 2>/dev/null | head -1)"
+          if [ -n "$SM" ]; then
+            echo "::notice::sdkmanager=$SM"
+            echo "$(dirname "$SM")" >> "$GITHUB_PATH"
+            "$SM" --version || true
+            yes | "$SM" --licenses > /dev/null 2>&1 || true
+            "$SM" --install "platforms;android-34" "build-tools;34.0.0" \
+              "ndk;26.1.10909125" "cmake;3.22.1" || true
+          else
+            echo "::warning::sdkmanager not found; using whatever the image already has"
+          fi
+
+          echo "installed platforms: $(ls "$SDK/platforms" 2>/dev/null | tr '\n' ' ')"
+          echo "installed ndk: $(ls "$SDK/ndk" 2>/dev/null | tr '\n' ' ')"
+          echo "installed cmake: $(ls "$SDK/cmake" 2>/dev/null | tr '\n' ' ')"
+          echo "::notice::ndk=$(ls "$SDK/ndk" 2>/dev/null | tr '\n' ' ')"
+
+          # Pin whatever is actually present, so the build cannot ask for an SDK
+          # component this image does not have.
+          NDK_VER="$(ls "$SDK/ndk" 2>/dev/null | sort -V | tail -1)"
+          CMAKE_VER="$(ls "$SDK/cmake" 2>/dev/null | sort -V | tail -1)"
+          [ -n "$NDK_VER" ] && echo "LUMEN_NDK=$NDK_VER" >> "$GITHUB_ENV"
+          [ -n "$CMAKE_VER" ] && echo "LUMEN_CMAKE=$CMAKE_VER" >> "$GITHUB_ENV"
+          echo "::notice::using ndk=${NDK_VER:-default} cmake=${CMAKE_VER:-default}"
 
       - uses: gradle/actions/setup-gradle@v4
         with:

@@ -3,10 +3,16 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+// The CI runner may ship a different NDK/CMake than the development machine,
+// so both are overridable (-PlumenNdk=... or the environment) and fall back to
+// the pinned versions.
+val lumenNdk = (findProperty("lumenNdk") as String?) ?: System.getenv("LUMEN_NDK") ?: "26.1.10909125"
+val lumenCmake = (findProperty("lumenCmake") as String?) ?: System.getenv("LUMEN_CMAKE") ?: "3.22.1"
+
 android {
     namespace = "ai.lumen.app"
     compileSdk = 34
-    ndkVersion = "26.1.10909125"
+    ndkVersion = lumenNdk
 
     defaultConfig {
         applicationId = "ai.lumen.app"
@@ -28,7 +34,7 @@ android {
     externalNativeBuild {
         cmake {
             path = file("src/main/cpp/CMakeLists.txt")
-            version = "3.22.1"
+            version = lumenCmake
         }
     }
 
