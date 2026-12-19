@@ -36,6 +36,26 @@ The release APK is signed with the debug key on purpose: it installs with
 would break JNI symbol lookup at runtime while still compiling, i.e. a bug that would only
 appear on a device.
 
+## 0b. Installing on a real phone
+
+If the installer shows the app icon and then says **"App not installed"**, the
+package was parsed and then rejected. In order of likelihood:
+
+| Cause | Symptom | Fix in this repo |
+|---|---|---|
+| The phone is 32-bit (`armeabi-v7a`) and the APK only had `arm64-v8a` | rejected with no explanation | **fixed**: `abiFilters` now includes `armeabi-v7a` |
+| Android older than 8.0 (`minSdk 26`) | rejected | **fixed**: `minSdk 24` (Android 7.0); no API above 24 is used unguarded |
+| A different LUMEN build is already installed with another signature | rejected, installer mentions an existing app | **fixed**: builds are signed with a committed development key, so every build upgrades the previous one |
+| The APK is a debug build and an older debug build exists with another key | rejected | debug now uses the same committed key |
+
+If an earlier LUMEN was installed before this change, it carries a different
+signature and must be **uninstalled once**; after that, every new build installs
+over the old one. From a computer: `adb install -r app-release.apk`.
+
+The committed `android/keystore/lumen-dev.p12` (alias `lumen`, password
+`android`) is a *development* key: public on purpose, never valid for a store
+release.
+
 ## 1. Layout
 
 ```

@@ -16,17 +16,26 @@ android {
 
     defaultConfig {
         applicationId = "ai.lumen.app"
-        minSdk = 26           // JNI + java.nio.file + Thermal API availability
+        // 24 = Android 7.0. The app needs nothing newer: the thermal API is
+        // guarded (29), the notification channel is guarded (26) and there is
+        // no java.nio.file / java.time usage anywhere in the Kotlin sources.
+        minSdk = 24
         targetSdk = 34
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.2.0"
 
         externalNativeBuild {
             cmake {
                 cppFlags += listOf("-std=c++17", "-O2")
-                // 64-bit only: the engine is float32-heavy and 32-bit address
-                // space caps usable models well below the phone's real RAM.
-                abiFilters += listOf("arm64-v8a", "x86_64")
+                // arm64 first, then 32-bit ARM: a lot of budget phones (and
+                // older Tecno/Infinix/itel devices) are armeabi-v7a only, and an
+                // APK without their ABI is rejected by the installer with
+                // "App not installed". x86_64 stays for emulators.
+                //
+                // The engine is float32-heavy, so on a 32-bit device the usable
+                // model size is capped by the ~3 GB address space -- the app's
+                // own memory budget already accounts for that.
+                abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
             }
         }
     }
@@ -38,7 +47,27 @@ android {
         }
     }
 
-    // Release is minified. It is signed with the debug key so the artefact is
+    // A committed *development* key, used for both variants.
+    //
+    // Why this exists: AGP's automatic debug keystore is generated per machine,
+    // and in CI that means per run. Two APKs from two runs then have different
+    // signatures, and Android refuses to install the second one over the first
+    // with "App not installed" -- which is exactly the failure this build had.
+    // The key below is public on purpose (password "android"): it identifies
+    // development builds, it is not a release key, and it must never sign a
+    // store upload. The benefit is that every build installs over the previous
+    // one.
+    signingConfigs {
+        create("dev") {
+            storeFile = file("keystore/lumen-dev.p12")
+            storeType = "PKCS12"
+            storePassword = "android"
+            keyAlias = "lumen"
+            keyPassword = "android"
+        }
+    }
+
+    // Release is minified, signed with the development key so the artefact is
     // installable straight from CI -- honest about being a development build,
     // not pretending to be a store release.
     buildTypes {
@@ -49,9 +78,10 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName("dev")
         }
         debug {
+            signingConfig = signingConfigs.getByName("dev")
             applicationIdSuffix = ".debug"
             versionNameSuffix = "-debug"
         }
