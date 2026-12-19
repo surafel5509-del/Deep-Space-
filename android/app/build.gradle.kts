@@ -59,7 +59,8 @@ android {
     // one.
     signingConfigs {
         create("dev") {
-            storeFile = file("keystore/lumen-dev.p12")
+            // file(...) is module-relative (android/app/); the key lives in android/keystore/.
+            storeFile = rootProject.file("keystore/lumen-dev.p12")
             storeType = "PKCS12"
             storePassword = "android"
             keyAlias = "lumen"
