@@ -37,8 +37,20 @@ class TrainingService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        createChannel()
-        startForeground(NOTIFICATION_ID, notification("Starting…", 0))
+        // Even starting the notification is guarded: on some OEM builds a
+        // foreground-service restriction throws here, and that must surface as a
+        // message, not as "LUMEN AI has stopped".
+        try {
+            createChannel()
+            startForeground(NOTIFICATION_ID, notification("Starting…", 0))
+        } catch (e: Throwable) {
+            Log.e(TAG, "could not start foreground service", e)
+            TrainingController.error.value =
+                "Android refused to start the training service: ${e.message}"
+            TrainingController.running.value = false
+            stopSelf()
+            return START_NOT_STICKY
+        }
         if (job?.isActive == true) return START_STICKY
 
         val request = TrainingController.request.value

@@ -71,6 +71,22 @@ data class HardwareProfile(
     }
 
     companion object {
+        /**
+         * Conservative defaults used when a platform service throws: better a
+         * small batch size than a dead screen.
+         */
+        fun fallback(): HardwareProfile = HardwareProfile(
+            totalRamMb = 2048,
+            availableRamMb = 1024,
+            lowRamDevice = false,
+            cores = Runtime.getRuntime().availableProcessors(),
+            storageFreeMb = 0,
+            thermalStatus = PowerManager.THERMAL_STATUS_NONE,
+            batteryPercent = 100,
+            charging = true,
+            bigCoreCount = 4,
+        )
+
         fun read(context: Context): HardwareProfile {
             val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
             val mi = ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }

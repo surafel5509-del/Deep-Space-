@@ -72,7 +72,11 @@ fun TrainScreen(modifier: Modifier = Modifier) {
     var expId by remember { mutableStateOf<Long?>(null) }
     val history = remember { mutableStateListOf<Pair<Int, Double>>() }
 
-    val profile = remember { HardwareProfile.read(context) }
+    // Reading the device profile touches several platform services; a device
+    // that refuses one of them must not take the screen down with it.
+    val profile = remember {
+        runCatching { HardwareProfile.read(context) }.getOrDefault(HardwareProfile.fallback())
+    }
 
     // Load the bundled sample on first composition: the app must be usable
     // without importing anything.
