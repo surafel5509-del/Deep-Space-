@@ -73,20 +73,29 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "17"
 
-      - uses: android-actions/setup-android@v3
-
+      # The runner image already ships an Android SDK; relying on it directly
+      # (instead of a setup action) keeps this job dependent on fewer moving
+      # parts. Everything is echoed so a failure is diagnosable from the log.
       - name: Install SDK packages
         run: |
-          sdkmanager --install \
-            "platforms;android-34" \
-            "build-tools;34.0.0" \
-            "ndk;26.1.10909125" \
-            "cmake;3.22.1"
+          set -x
+          echo "ANDROID_HOME=${ANDROID_HOME:-unset}"
+          echo "ANDROID_SDK_ROOT=${ANDROID_SDK_ROOT:-unset}"
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "SDK=$SDK" >> "$GITHUB_ENV"
+          echo "$SDK/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          echo "$SDK/platform-tools" >> "$GITHUB_PATH"
+          ls "$SDK" || true
+          which sdkmanager || ls "$SDK/cmdline-tools"/*/bin || true
+          yes | sdkmanager --licenses > /dev/null 2>&1 || true
+          sdkmanager --install "platforms;android-34" "build-tools;34.0.0" \
+            "ndk;26.1.10909125" "cmake;3.22.1"
+          ls "$SDK/ndk" "$SDK/platforms"
 
       - uses: gradle/actions/setup-gradle@v4
         with:
@@ -95,9 +104,10 @@ jobs:
       - name: Gradle version and toolchain
         working-directory: android
         run: |
+          set -x
           gradle --version
-          echo "ANDROID_HOME=$ANDROID_HOME"
-          ls "$ANDROID_HOME/ndk"
+          ls "$SDK/ndk" || true
+          java -version
 
       - name: Unit-testable Kotlin? (compile everything first)
         working-directory: android
