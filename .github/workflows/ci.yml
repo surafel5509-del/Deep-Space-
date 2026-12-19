@@ -1,0 +1,134 @@
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # ------------------------------------------------------------------ engine
+  # The numerical core: build, full test suite, NumPy parity, and a short
+  # end-to-end training run that exercises the CLI paths (train -> sample ->
+  # quantise -> package -> cognition) rather than only the unit tests.
+  engine:
+    name: Engine (C++ + Python)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Python deps
+        run: python -m pip install --upgrade pip numpy pytest
+
+      - name: Configure and build (Release)
+        run: |
+          cmake -S core -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build -j"$(nproc)"
+
+      - name: Engine test suite
+        run: ./build/tests/lumen_tests
+
+      - name: Python reference + C++/NumPy parity
+        run: cd python && python -m pytest -q
+
+      - name: End-to-end smoke run
+        run: |
+          set -euo pipefail
+          D=runs/ci
+          mkdir -p "$D"
+          ./build/lumen_cli tokenizer --corpus data/sample/tinyshakespeare.txt --vocab 512 --dir "$D"
+          ./build/lumen_cli train --dir "$D" --corpus data/sample/tinyshakespeare.txt \
+            --vocab 512 --d-model 64 --heads 4 --layers 2 --block 64 \
+            --steps 40 --batch 8 --seq 64 --lr 3e-3 --eval-every 20 --log-every 20
+          ./build/lumen_cli sample --dir "$D" --tokens 40 --temp 0.8
+          ./build/lumen_cli logits --dir "$D" --tokens 1,2,3,4
+          ./build/lumen_cli quantize --dir "$D" --bits 8
+          ./build/lumen_cli package --dir "$D" --out "$D/model.lumenpkg"
+          ./build/lumen_cli cognition --dir "$D" --trials 4
+          ./build/lumen_cli bench --matmul 64 --iters 1 --gen-tokens 8
+
+      - name: Upload run artefacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: engine-run
+          path: runs/ci
+          if-no-files-found: ignore
+
+  # ----------------------------------------------------------------- android
+  # Phase 11: the APK. This is the job that cannot run on the development
+  # machine (no JDK/SDK there), so it is the one place the Android source is
+  # actually compiled.
+  android:
+    name: Android APK
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Install SDK packages
+        run: |
+          sdkmanager --install \
+            "platforms;android-34" \
+            "build-tools;34.0.0" \
+            "ndk;26.1.10909125" \
+            "cmake;3.22.1"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.7"
+
+      - name: Gradle version and toolchain
+        working-directory: android
+        run: |
+          gradle --version
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          ls "$ANDROID_HOME/ndk"
+
+      - name: Unit-testable Kotlin? (compile everything first)
+        working-directory: android
+        run: gradle :app:assembleDebug --stacktrace --no-daemon
+
+      - name: APK size and contents
+        run: |
+          set -euo pipefail
+          APK=$(find android -name "*.apk" | head -1)
+          echo "apk: $APK"
+          ls -lh "$APK"
+          unzip -l "$APK" | grep -E "liblumen|classes.dex" || true
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: lumen-apk
+          path: android/app/build/outputs/apk/**/*.apk
+
+  # ------------------------------------------------------------------ report
+  summary:
+    name: Summary
+    needs: [engine, android]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Result
+        run: |
+          echo "engine:  ${{ needs.engine.result }}"
+          echo "android: ${{ needs.android.result }}"
+          if [ "${{ needs.engine.result }}" != "success" ] || [ "${{ needs.android.result }}" != "success" ]; then
+            echo "::error::CI failed (engine=${{ needs.engine.result }}, android=${{ needs.android.result }})"
+            exit 1
+          fi

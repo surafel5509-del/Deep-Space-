@@ -20,6 +20,7 @@ add_library(lumen SHARED
   ${ENGINE}/src/trainer.cpp
   ${ENGINE}/src/bench.cpp
   ${ENGINE}/src/inference.cpp
+  ${ENGINE}/src/cognition.cpp
 )
 
 target_include_directories(lumen PRIVATE ${ENGINE}/include)
