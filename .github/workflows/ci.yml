@@ -134,9 +134,31 @@ jobs:
           ls "$SDK/ndk" || true
           java -version
 
-      - name: Unit-testable Kotlin? (compile everything first)
+      # Build with diagnostics promoted to annotations: the CI log itself cannot
+      # be fetched from every environment, but annotations always can.
+      - name: Build debug APK
         working-directory: android
-        run: gradle :app:assembleDebug --stacktrace --no-daemon
+        run: |
+          set +e
+          gradle :app:assembleDebug --stacktrace --no-daemon 2>&1 | tee /tmp/build.log
+          code=${PIPESTATUS[0]}
+          if [ "$code" -ne 0 ]; then
+            grep -E "^e: |error:|^\* What went wrong|Execution failed|Caused by:|FAILURE:" /tmp/build.log \
+              | head -12 | while IFS= read -r line; do
+                echo "::error::$line"
+              done
+            # keep the log for the artifact upload
+            cp /tmp/build.log "$GITHUB_WORKSPACE/android-build.log" || true
+          fi
+          exit "$code"
+
+      - name: Upload build log
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-build-log
+          path: android-build.log
+          if-no-files-found: ignore
 
       - name: APK size and contents
         run: |
