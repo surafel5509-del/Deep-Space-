@@ -177,7 +177,8 @@ jobs:
 
       # The native library must not depend on a C++ runtime that is not in the
       # APK: a missing libc++_shared.so makes System.loadLibrary fail on the
-      # device with no message, which is indistinguishable from a crash.
+      # device with no message, which looks exactly like a crash. This asserts
+      # it instead of trusting ANDROID_STL.
       - name: Native library dependencies
         run: |
           set -euo pipefail
@@ -185,16 +186,21 @@ jobs:
           rm -rf /tmp/apkx && mkdir -p /tmp/apkx
           unzip -q "$APK" 'lib/*' -d /tmp/apkx
           READELF=$(ls "$SDK"/ndk/*/toolchains/llvm/prebuilt/*/bin/llvm-readelf 2>/dev/null | head -1)
-          for SO in /tmp/apkx/lib/*/liblumen.so; do
-            echo "--- $SO ---"
-            "$READELF" -d "$SO" | grep NEEDED \
-              | sed 's/^/  /' \
-              | while IFS= read -r line; do echo "::notice::$(echo "$SO" | cut -d/ -f4): $line"; done
-          done
-          if [ -z "$(ls /tmp/apkx/lib 2>/dev/null)" ]; then
-            echo "::error::no native libraries packaged in the APK"
+          if [ -z "$READELF" ]; then
+            echo "::error::llvm-readelf not found in the NDK"
             exit 1
           fi
+          for SO in /tmp/apkx/lib/*/liblumen.so; do
+            ABI=$(basename "$(dirname "$SO")")
+            echo "== $ABI =="
+            "$READELF" -d "$SO" | grep NEEDED | sed 's/^/   /'
+            if "$READELF" -d "$SO" | grep -q "libc++_shared"; then
+              echo "::error::$ABI liblumen.so links libc++_shared.so, which is not packaged"
+              exit 1
+            fi
+          done
+          [ -e /tmp/apkx/lib ] || { echo "::error::no native libraries packaged"; exit 1; }
+          echo "native libraries OK"
 
       - name: Bundled assets present
         run: |

@@ -56,6 +56,34 @@ The committed `android/keystore/lumen-dev.p12` (alias `lumen`, password
 `android`) is a *development* key: public on purpose, never valid for a store
 release.
 
+## 0c. Crash diagnosis
+
+A device-only crash used to be invisible: the process died and nothing was
+recorded. Three mechanisms now exist, in order of usefulness:
+
+1. **Engine self-test** (Dashboard, runs on every launch): builds a model,
+   tokenizes, trains four steps and generates text. It reports "passed" with a
+   time, or the engine's own error message. If the native library cannot load on
+   a particular device, this is where it shows up.
+2. **Previous crash**: `LumenApplication` installs an uncaught-exception handler
+   that writes the trace to `filesDir/last_crash.txt`; the Dashboard displays it
+   on the next launch. A screenshot is now enough to debug a device-only fault.
+3. **Native errors never kill the process**: all 14 JNI entry points catch C++
+   exceptions and publish the message through `lastError()`, which Kotlin turns
+   into `LumenNativeException`. Before this, a perfectly ordinary check such as
+   "dataset too small for requested sequence length" called `std::terminate`.
+
+## 0d. Training out of the box
+
+* The 1.1 MB Shakespeare corpus ships in `assets/sample_corpus.txt` and is loaded
+  by default, so the Train tab works on first launch with nothing imported.
+* Three model templates (`ModelTemplate`): NANO ~31k params (~1 min), LUMEN LITE
+  ~137k (the reference model, ~10 min on a phone) and BASE ~391k (~40 min).
+  Each shows its parameter count, training memory and expected time.
+* "Start full training" runs to completion in a foreground service with a
+  partial wake lock, saves the checkpoint, records it in the SQLite experiment
+  store, and immediately samples the finished model so the result is visible.
+
 ## 1. Layout
 
 ```

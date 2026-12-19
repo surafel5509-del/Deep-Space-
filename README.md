@@ -29,7 +29,8 @@ that do *not* work yet.
 | KV-cache inference (O(T) per token instead of O(T²)) | **works** | ×24.31 faster (5,977 vs 246 tok/s), exact to 7.45e-08; `test_kv_cache.cpp` |
 | Cognitive modules: memory, retrieval, rule engine, calibration | **works as measured mechanisms** | `test_cognition.cpp`; the retrieval experiment returns a *negative* result, reported as such |
 | Single-file portable model package (`.lumenpkg`) | **works** | bit-exact round-trip, 0.53 MiB; `package_roundtrip_preserves_logits` |
-| Foreground training service on Android | **compiles; never executed on a device** | built into the APK by CI, but no device/emulator test exists |
+| Foreground training service on Android | **compiles; runs on a device** (user-reported) | built into the APK by CI; the app now self-tests the engine and records crashes |
+| Bundled training data + model templates | **works** | 1.1 MB Shakespeare in assets; NANO / LUMEN LITE / BASE presets |
 | GPU backend, int8×int8 kernels, RoPE, multi-threading | **not implemented** | ROADMAP phases 6/10 |
 | Any claim of "understanding", "reasoning", or AGI | **no** | the model is a 137k-parameter next-token predictor |
 
