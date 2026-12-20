@@ -244,3 +244,29 @@ training state, and hours of phone time. `kMaxParams` in the JNI bridge is 40M, 
 is no longer what limits model size — RAM and patience are. The UI states the estimate and
 the device budget before you start, and `HardwareProfile` still halves the batch on a hot
 or low battery.
+
+## 0f. GGUF / Llama runtime (0.4.0)
+
+The Chat tab runs a real GGUF checkpoint — SmolLM2-135M-Instruct Q2_K by default — through
+LUMEN's own inference engine, not through llama.cpp and not through a network call.
+
+Flow: Models → "Download sample" (HTTP into `filesDir/gguf`, GGUF header inspected) →
+Chat → "Load model" (native `ggufOpen`, ~90 MiB resident) → message → `ggufGenerate` →
+answer + measured tokens/s → leaving the tab closes the model.
+
+Engine facts worth knowing before judging the speed:
+
+* Weights stay quantised. Each matrix-vector product dequantises one row into a scratch
+  buffer and dots it with the activation, so the 135M model needs ~90 MiB instead of the
+  ~540 MiB a float32 conversion would take. Rows are split across threads
+  (`parallel_for`), so a big phone uses its cores without changing the maths.
+* The KV cache holds one row per layer per position in float32: at SmolLM2's 3 KV heads
+  × 64 head_dim × 30 layers that is ~1.2 MiB for a 512-token context.
+* Prompt processing is token by token. Correct, but it means a long prompt costs a forward
+  pass per token; batched prefill is the obvious next optimisation (ROADMAP phase 13).
+* The model is a 135M-parameter instruct model. It answers briefly and imperfectly. The
+  UI says so, because a chat bubble makes any model look smarter than it is.
+
+Failure reporting: a GGUF that does not load surfaces the engine's own message ("GGUF
+missing tensor blk.0.attn_q.weight", "unsupported architecture 'gptneox'"), which is why
+`ggufOpen` is wrapped in the same error channel as the rest of the JNI surface.

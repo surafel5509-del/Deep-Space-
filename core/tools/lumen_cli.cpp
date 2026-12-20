@@ -15,6 +15,8 @@
 
 #include "lumen/bench.h"
 #include "lumen/parallel.h"
+#include "lumen/gguf.h"
+#include "lumen/llama.h"
 #include "lumen/cognition.h"
 #include "lumen/dataset.h"
 #include "lumen/layers.h"
@@ -69,7 +71,8 @@ void print_usage() {
       "  lumen package --dir D --out F               export a .lumenpkg and verify it\n"
       "  lumen cognition --dir D                     memory / retrieval / calibration study\n"
       "  lumen package --dir D --out F               export a .lumenpkg and verify it\n"
-      "  lumen bench [--matmul N] [--iters K] [--threads T]  measured throughput\n");
+      "  lumen bench [--matmul N] [--iters K] [--threads T]  measured throughput\n"
+      "  lumen gguf --file M.gguf [--info] [--prompt T] [--tokens N]  run a GGUF checkpoint\n");
 }
 
 int cmd_info() {
@@ -667,6 +670,71 @@ int cmd_bench(const Args& a) {
   return 0;
 }
 
+
+// ---------------------------------------------------------------------- gguf
+// Runs a quantised GGUF checkpoint with the Llama engine: metadata, tensor
+// inventory, or generation. `--info` is the diagnostic a user needs when a file
+// does not load, so it prints the architecture, hyper-parameters and quant mix.
+int cmd_gguf(const Args& a) {
+  const std::string path = get(a, "file", "");
+  if (path.empty()) {
+    std::fprintf(stderr, "usage: lumen gguf --file model.gguf [--info] [--prompt TEXT] "
+                         "[--tokens N] [--temp T] [--topk K]\n");
+    return 1;
+  }
+  const GgufFile f = GgufFile::open(path);
+  std::printf("file            %s (%.1f MiB)\n", path.c_str(), f.file_bytes() / 1048576.0);
+  std::printf("gguf version    %d\n", f.version());
+  std::printf("architecture    %s\n", f.get_str("general.architecture", "?").c_str());
+  if (f.has("general.name")) std::printf("name            %s\n", f.get_str("general.name").c_str());
+  std::printf("tensors         %lld\n", static_cast<long long>(f.tensor_count()));
+
+  // Quantisation mix by parameter count: more informative than the file_type tag.
+  std::map<std::string, std::pair<long long, double>> mix;
+  long long params = 0;
+  for (const auto& t : f.tensors()) {
+    mix[ggml_type_name(t.type)].first++;
+    mix[ggml_type_name(t.type)].second += 0.0;
+    params += t.numel();
+  }
+  std::printf("parameters      %lld (%.1f MiB as stored)\n", params, f.file_bytes() / 1048576.0);
+  std::printf("tensor types    ");
+  for (const auto& kv : mix) std::printf("%s x%lld  ", kv.first.c_str(), kv.second.first);
+  std::printf("\n");
+
+  const std::string arch = f.get_str("general.architecture");
+  if (arch == "llama") {
+    std::printf("hyper-params    d=%lld heads=%lld kv_heads=%lld layers=%lld ff=%lld ctx=%lld\n",
+                static_cast<long long>(f.get_int(arch + ".embedding_length")),
+                static_cast<long long>(f.get_int(arch + ".attention.head_count")),
+                static_cast<long long>(f.get_int(arch + ".attention.head_count_kv")),
+                static_cast<long long>(f.get_int(arch + ".block_count")),
+                static_cast<long long>(f.get_int(arch + ".feed_forward_length")),
+                static_cast<long long>(f.get_int(arch + ".context_length")));
+    const auto toks = f.get_str_array("tokenizer.ggml.tokens");
+    std::printf("vocabulary      %zu tokens, %zu merges\n", toks.size(),
+                f.get_str_array("tokenizer.ggml.merges").size());
+  }
+  if (a.count("info") > 0 || a.count("prompt") == 0) return 0;
+
+  std::printf("\nloading %s ...\n", path.c_str());
+  LlamaModel model = LlamaModel::load(path);
+  const auto& cfg = model.config();
+  std::printf("loaded: %.1f MiB resident, %d layers, head_dim %d, rope theta %.0f\n",
+              f.file_bytes() / 1048576.0, cfg.n_layer, cfg.head_dim, cfg.rope_theta);
+
+  const std::string prompt = get(a, "prompt", "Once upon a time");
+  const int tokens = geti(a, "tokens", 64);
+  std::printf("\n--- prompt ---\n%s\n--- completion ---\n", prompt.c_str());
+  std::fflush(stdout);
+  const std::string out = model.generate(prompt, tokens, static_cast<float>(getd(a, "temp", 0.8)), geti(a, "topk", 40),
+                                        static_cast<uint64_t>(geti(a, "seed", 1234)));
+  std::printf("%s\n", out.c_str());
+  std::printf("\n--- %d prompt + %d generated tokens, %.2f tok/s ---\n", model.last_prompt_tokens(),
+              model.last_generated_tokens(), model.last_tokens_per_second());
+  return 0;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -687,6 +755,7 @@ int main(int argc, char** argv) {
     if (cmd == "cognition") return cmd_cognition(a);
     if (cmd == "package") return cmd_package(a);
     if (cmd == "bench") return cmd_bench(a);
+    if (cmd == "gguf") return cmd_gguf(a);
     print_usage();
     return 1;
   } catch (const std::exception& e) {

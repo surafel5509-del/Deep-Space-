@@ -10,6 +10,7 @@ import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.Send
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -26,6 +27,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import ai.lumen.app.ui.ChatScreen
 import ai.lumen.app.ui.DashboardScreen
 import ai.lumen.app.ui.LumenTheme
 import ai.lumen.app.ui.ModelsScreen
@@ -49,6 +51,7 @@ private fun LumenShell() {
     val tabs = listOf(
         Tab("Dashboard", Icons.Filled.Memory),
         Tab("Train", Icons.Filled.PlayArrow),
+        Tab("Chat", Icons.Filled.Send),
         Tab("Explore", Icons.Filled.Science),
         Tab("Models", Icons.Filled.Tune),
     )
@@ -89,7 +92,8 @@ private fun LumenShell() {
         when (selected) {
             0 -> DashboardScreen(modifier)
             1 -> TrainScreen(modifier)
-            2 -> PlaygroundScreen(modifier)
+            2 -> ChatScreen(modifier)
+            3 -> PlaygroundScreen(modifier)
             else -> ModelsScreen(modifier)
         }
     }

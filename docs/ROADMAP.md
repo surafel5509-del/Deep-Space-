@@ -113,23 +113,26 @@ automate.
    instrumentation, and record real phone throughput to replace the extrapolations in
    `docs/HARDWARE.md`.
 
-## Phase 12 — GGUF runtime (not started, deliberately)
+## Phase 12 — GGUF runtime (**implemented**, with a stated verification boundary)
 
-The app can download and inspect a GGUF checkpoint (Models tab): it fetches
-`SmolLM2-135M-Instruct.Q2_K.gguf`, verifies the `GGUF` magic, parses version, tensor and
-metadata counts, walks the metadata block for `general.architecture` / `general.name` /
-`general.file_type`, and reports what it found. That part is implemented and honest.
+Status: the runtime exists and is tested. What is implemented:
 
-Running it is a different problem and is **not** claimed:
+| Piece | Where | How it is checked |
+|---|---|---|
+| GGUF v1–v3 parser (header, metadata, tensor table) | `core/src/gguf.cpp` | round-trip against a writer built in the tests (`core/tests/gguf_builder.h`) |
+| Dequantisers: F32, F16, Q4_0, Q4_1, Q5_0, Q5_1, Q8_0, Q2_K, Q3_K, Q4_K, Q5_K, Q6_K | `core/src/gguf.cpp` | block layouts and arithmetic ported from llama.cpp (`ggml-quants.c`, `ggml-common.h`, MIT); indexes, scales and minimums asserted on hand-built Q2_K blocks |
+| Llama graph: RMSNorm, RoPE (NeoX), GQA + KV cache, SwiGLU, tied/untied head | `core/src/llama.cpp` | logits vs an independent double-precision reference written in the test: **max Δlogit 5.7e-09** |
+| Byte-level BPE tokenizer from `tokenizer.ggml.*` | `core/src/llama.cpp` | encode/decode round-trip incl. GPT-2's `Ġ` space encoding and control tokens |
+| CLI | `lumen gguf --file M.gguf --info/--prompt` | prints hyper-parameters, quant mix, tokens/s |
+| Android | `GgufSession.kt`, Chat tab | loads, streams a reply, reports tok/s, unloads on leaving the tab |
 
-1. GGUF tensors are quantised (Q2_K mixes 2-bit quants with per-block scales and mins);
-   LUMEN stores float32. A dequantiser must reproduce llama.cpp's block layout exactly.
-2. SmolLM2 is a Llama-architecture model: RoPE, GQA (9 query / 3 key-value heads here),
-   SwiGLU, RMSNorm, a 49k-token BPE vocabulary. LUMEN LITE is a learned-position GPT
-   with a 512-token byte tokenizer. Sharing an engine means implementing both graphs.
-3. The honest acceptance test is parity with llama.cpp's logits on the same file, which
-   means porting the reference kernel rather than inventing one.
+Verification boundary, stated plainly: parity is proven against LUMEN's own reference
+implementation on synthetic Llama checkpoints, **not** against llama.cpp's logits on the
+real SmolLM2 file — that would need the 90 MB checkpoint plus llama.cpp in the build, and
+neither is available in this development container. The app therefore prints the engine's
+loader diagnostics (architecture, quantisation, any missing tensor by name) when a real
+file does not load, and the Chat tab reports measured tokens/s rather than a claim.
 
-Phase 12 order: dequantiser + unit tests against known blocks → Llama graph in `core/` →
-BPE tokenizer → logit parity test → wire into the app. Until all five exist, the Models
-tab says "not implemented" in the UI rather than failing at runtime.
+Remaining work for full fidelity on real models: `rope_scaling` variants (Llama-3 style),
+`attention.sliding_window`, MoE graphs, and Batched prompt prefill (currently token by
+token, which is fine interactively but wasteful for long prompts).

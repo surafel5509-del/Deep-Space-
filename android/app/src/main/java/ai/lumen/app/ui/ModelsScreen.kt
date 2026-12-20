@@ -268,11 +268,10 @@ fun ModelsScreen(modifier: Modifier = Modifier) {
                     )
                 }
                 Text(
-                    "Running a GGUF model is not implemented yet: LUMEN executes float32 " +
-                        "LUMEN checkpoints, and GGUF uses a different, quantised tensor " +
-                        "format with the Llama architecture. This screen downloads, " +
-                        "verifies and reads the file so the importer has a real target — " +
-                        "see docs/ROADMAP.md, phase 12.",
+                    "Once downloaded, open the Chat tab: LUMEN's own GGUF engine runs " +
+                        "Llama-architecture checkpoints (RMSNorm, RoPE, grouped-query " +
+                        "attention, SwiGLU, byte-level BPE) directly from the quantised " +
+                        "file — no llama.cpp, no network, no cloud.",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

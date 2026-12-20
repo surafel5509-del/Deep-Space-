@@ -24,6 +24,7 @@
 #include <memory>
 #include <string>
 #include <vector>
+#include <sstream>
 
 #include "lumen/bench.h"
 #include "lumen/dataset.h"
@@ -31,6 +32,8 @@
 #include "lumen/optim.h"
 #include "lumen/quantize.h"
 #include "lumen/parallel.h"
+#include "lumen/gguf.h"
+#include "lumen/llama.h"
 #include "lumen/serialize.h"
 #include "lumen/tokenizer.h"
 #include "lumen/trainer.h"
@@ -106,6 +109,50 @@ jdoubleArray to_jdouble_array(JNIEnv* env, const std::vector<double>& v) {
   return arr;
 }
 
+/**
+ * UTF-8 → Java string, with U+FFFD for invalid sequences.
+ *
+ * `NewStringUTF` expects *modified* UTF-8 and is undefined on the bytes a
+ * language model can emit (byte-level BPE can produce a lone continuation byte),
+ * so the conversion is done explicitly.
+ */
+jstring to_jstring(JNIEnv* env, const std::string& in) {
+  std::vector<jchar> out;
+  out.reserve(in.size());
+  for (size_t i = 0; i < in.size();) {
+    const unsigned char c = static_cast<unsigned char>(in[i]);
+    uint32_t cp = 0xFFFD;
+    size_t len = 1;
+    if (c < 0x80) {
+      cp = c;
+    } else if ((c & 0xE0) == 0xC0 && i + 1 < in.size()) {
+      cp = ((c & 0x1Fu) << 6) | (static_cast<unsigned char>(in[i + 1]) & 0x3Fu);
+      len = 2;
+      if (cp < 0x80) cp = 0xFFFD;
+    } else if ((c & 0xF0) == 0xE0 && i + 2 < in.size()) {
+      cp = ((c & 0x0Fu) << 12) | ((static_cast<unsigned char>(in[i + 1]) & 0x3Fu) << 6) |
+           (static_cast<unsigned char>(in[i + 2]) & 0x3Fu);
+      len = 3;
+      if (cp < 0x800) cp = 0xFFFD;
+    } else if ((c & 0xF8) == 0xF0 && i + 3 < in.size()) {
+      cp = ((c & 0x07u) << 18) | ((static_cast<unsigned char>(in[i + 1]) & 0x3Fu) << 12) |
+           ((static_cast<unsigned char>(in[i + 2]) & 0x3Fu) << 6) |
+           (static_cast<unsigned char>(in[i + 3]) & 0x3Fu);
+      len = 4;
+      if (cp < 0x10000 || cp > 0x10FFFF) cp = 0xFFFD;
+    }
+    i += len;
+    if (cp >= 0x10000) {  // surrogate pair
+      cp -= 0x10000;
+      out.push_back(static_cast<jchar>(0xD800 + (cp >> 10)));
+      out.push_back(static_cast<jchar>(0xDC00 + (cp & 0x3FF)));
+    } else {
+      out.push_back(static_cast<jchar>(cp));
+    }
+  }
+  return env->NewString(out.data(), static_cast<jsize>(out.size()));
+}
+
 }  // namespace
 
 extern "C" {
@@ -128,6 +175,82 @@ Java_ai_lumen_app_engine_NativeEngine_version(JNIEnv* env, jclass) {
 JNIEXPORT jstring JNICALL
 Java_ai_lumen_app_engine_NativeEngine_lastError(JNIEnv* env, jclass) {
   return env->NewStringUTF(get_error().c_str());
+}
+
+
+// ---------------------------------------------------------------------- gguf
+// Llama-architecture GGUF checkpoints, loaded on demand. The handle is the only
+// state: the UI opens a model when the user generates and closes it immediately
+// afterwards, because a 135M Q2_K model is ~90 MiB of native memory.
+
+JNIEXPORT jlong JNICALL
+Java_ai_lumen_app_engine_NativeEngine_ggufOpen(JNIEnv* env, jclass, jstring path) {
+  try {
+    auto* model = new lumen::LlamaModel(lumen::LlamaModel::load(jstr(env, path)));
+    return reinterpret_cast<jlong>(model);
+  } catch (const std::exception& e) {
+    set_error(e.what());
+    LOGE("ggufOpen failed: %s", e.what());
+    return 0;
+  } catch (...) {
+    set_error("unknown native error opening GGUF");
+    return 0;
+  }
+}
+
+JNIEXPORT jstring JNICALL
+Java_ai_lumen_app_engine_NativeEngine_ggufDescribe(JNIEnv* env, jclass, jlong h) {
+  try {
+    auto* m = reinterpret_cast<lumen::LlamaModel*>(h);
+    if (!m) return nullptr;
+    const auto& c = m->config();
+    std::ostringstream os;
+    os << "llama · " << c.n_layer << " layers · d" << c.n_embd << " · " << c.n_head << " heads ("
+       << c.n_head_kv << " kv) · vocab " << c.n_vocab << " · ctx " << c.n_ctx << " · rope "
+       << static_cast<long long>(c.rope_theta);
+    return to_jstring(env, os.str());
+  } catch (const std::exception& e) {
+    set_error(e.what());
+    return nullptr;
+  }
+}
+
+JNIEXPORT jstring JNICALL
+Java_ai_lumen_app_engine_NativeEngine_ggufGenerate(JNIEnv* env, jclass, jlong h, jstring prompt,
+                                                   jint max_tokens, jfloat temperature, jint top_k,
+                                                   jlong seed) {
+  try {
+    auto* m = reinterpret_cast<lumen::LlamaModel*>(h);
+    if (!m) {
+      set_error("no GGUF model is open");
+      return nullptr;
+    }
+    const std::string text = m->generate(jstr(env, prompt), max_tokens, temperature, top_k,
+                                        static_cast<uint64_t>(seed));
+    return to_jstring(env, text);
+  } catch (const std::exception& e) {
+    set_error(e.what());
+    LOGE("ggufGenerate failed: %s", e.what());
+    return nullptr;
+  } catch (...) {
+    set_error("unknown native error during GGUF generation");
+    return nullptr;
+  }
+}
+
+JNIEXPORT jdoubleArray JNICALL
+Java_ai_lumen_app_engine_NativeEngine_ggufStats(JNIEnv* env, jclass, jlong h) {
+  auto* m = reinterpret_cast<lumen::LlamaModel*>(h);
+  if (!m) return nullptr;
+  std::vector<double> out{static_cast<double>(m->last_prompt_tokens()),
+                          static_cast<double>(m->last_generated_tokens()),
+                          m->last_tokens_per_second()};
+  return to_jdouble_array(env, out);
+}
+
+JNIEXPORT void JNICALL
+Java_ai_lumen_app_engine_NativeEngine_ggufClose(JNIEnv*, jclass, jlong h) {
+  delete reinterpret_cast<lumen::LlamaModel*>(h);
 }
 
 // ------------------------------------------------------------------ threads

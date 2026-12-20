@@ -18,6 +18,15 @@ object NativeEngine {
     /** Worker threads for the matmuls; <= 0 restores the automatic choice. */
     external fun setThreads(n: Int)
 
+    // ---- GGUF (Llama architecture) -------------------------------------
+    external fun ggufOpen(path: String): Long
+    external fun ggufDescribe(handle: Long): String?
+    external fun ggufGenerate(
+        handle: Long, prompt: String, maxTokens: Int, temperature: Float, topK: Int, seed: Long,
+    ): String?
+    external fun ggufStats(handle: Long): DoubleArray?
+    external fun ggufClose(handle: Long)
+
     /**
      * Message from the last native failure, or "" if the last call succeeded.
      * The C++ side never lets an exception cross the boundary (an uncaught one

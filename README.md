@@ -7,8 +7,8 @@ implementation used to cross-check the C++ maths.
 
 [![CI](https://github.com/surafel5509-del/Deep-Space-/actions/workflows/ci.yml/badge.svg)](https://github.com/surafel5509-del/Deep-Space-/actions/workflows/ci.yml)
 
-**Status: phases 1–8 are implemented and tested; 9 and 10 are partial; 11 produces a real
-debug APK in CI** (this development container has no JDK/SDK, GitHub's runners do). See
+**Status: phases 1–8 and 12 are implemented and tested; 9 and 10 are partial; 11 produces
+a real APK in CI** (this development container has no JDK/SDK, GitHub's runners do). See
 [docs/ROADMAP.md](docs/ROADMAP.md) for a per-item, honest breakdown — including the things
 that do *not* work yet.
 
@@ -32,8 +32,9 @@ that do *not* work yet.
 | Foreground training service on Android | **compiles; runs on a device** (user-reported) | built into the APK by CI; the app now self-tests the engine and records crashes |
 | Bundled training data + five model templates | **works** | 1.1 MB Shakespeare in assets; NANO / LUMEN LITE / PRO / MAX / ULTRA (up to 6.5M params, ~98 MiB of training state) |
 | Row-parallel matmul (multithreaded training) | **works, bit-identical to serial** | ×1.90 on matmul 128³, ×1.26–1.55 training on this 2-vCPU box; `matmul_threads_are_bit_identical` |
-| GGUF sample download + header inspection (SmolLM2-135M Q2_K) | **downloads and parses; running it is not implemented** | `GgufDownloader.kt`, Models tab; ROADMAP phase 12 explains why |
-| GPU backend, int8×int8 kernels, RoPE, CUDA | **not implemented** | ROADMAP phase 10 |
+| GGUF download **and inference** (SmolLM2-135M-Instruct Q2_K) | **works** | own GGUF/Llama engine: 12 quantisation formats ported from llama.cpp, logits match an independent reference to 5.7e-09; Chat tab runs it on-device |
+| Row-parallel GGUF matvec | **works** | rows split across threads; dequantise-and-dot per row keeps a 135M model off the heap-allocator's critical path |
+| GPU backend, int8×int8 kernels, CUDA | **not implemented** | ROADMAP phase 10 (RoPE is now implemented for the GGUF path) |
 | Any claim of "understanding", "reasoning", or AGI | **no** | the model is a 137k-parameter next-token predictor |
 
 Baseline numbers from the demo run (Shakespeare, 1.1 MB, vocabulary 512): a

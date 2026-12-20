@@ -1,6 +1,7 @@
 add_executable(lumen_tests
   test_main.cpp
   test_tensor.cpp
+  test_gguf.cpp
   test_ops.cpp
   test_gradients.cpp
   test_tokenizer.cpp

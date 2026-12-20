@@ -172,3 +172,27 @@ adding threads to `matmul_accum` is not worth it until the kernel is vectorised.
    2× on the table.
 5. **`matmul_accum` accumulates in float32** — relative error grows like `O(n·eps)`; the
    transposed variants use double accumulators.
+
+## GGUF / Llama inference layer
+
+Two modules sit beside the training stack, sharing only the maths primitives:
+
+* `core/src/gguf.cpp` — file parsing plus dequantisation. The block layouts (QK_K = 256
+  super-blocks, 4-bit scale/min nibbles, half-precision `d`/`dmin`) and the arithmetic are
+  ports of llama.cpp's `ggml-common.h` / `ggml-quants.c`; the static asserts on block sizes
+  are kept so a layout change cannot pass silently.
+* `core/src/llama.cpp` — the Llama-architecture graph (RMSNorm → GQA + RoPE → SwiGLU) and
+  the GPT-2 byte-level BPE tokenizer rebuilt from `tokenizer.ggml.*`. The tokenizer
+  reproduces the byte→unicode table that makes `Ġ` mean a space.
+
+Why not reuse the training graph: LUMEN LITE is a learned-position GPT trained from
+scratch on a 512-token byte vocabulary; Llama is a different architecture with a 49k BPE
+vocabulary, RoPE and grouped-query attention. They share tensors, threading and file I/O,
+not layers — pretending otherwise would produce a subtly wrong model.
+
+Verification: the graph is checked against an independent double-precision reference
+implemented in the test file (max Δlogit 5.7e-09 on synthetic checkpoints), the
+dequantisers against hand-built Q2_K blocks where a single non-zero 2-bit quant identifies
+the exact output index, and the tokenizer by encode/decode round-trips including the space
+encoding. Real-file parity against llama.cpp itself is listed as open work — the boundary
+is documented rather than hidden.
