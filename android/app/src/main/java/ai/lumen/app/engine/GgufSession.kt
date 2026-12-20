@@ -28,7 +28,18 @@ class GgufSession private constructor(private var handle: Long) : AutoCloseable 
     private var closeRequested = false
 
     val describe: String
-        get() = withHandle { NativeEngine.ggufDescribe(it) } ?: "unavailable"
+        get() = synchronized(callLock) {
+            if (synchronized(stateLock) { handle == 0L }) {
+                "unavailable"
+            } else {
+                val h = begin()
+                try {
+                    NativeEngine.ggufDescribe(h) ?: "unavailable"
+                } finally {
+                    end()
+                }
+            }
+        }
 
     val isOpen: Boolean
         get() = synchronized(stateLock) { handle != 0L && !closeRequested }
@@ -39,7 +50,7 @@ class GgufSession private constructor(private var handle: Long) : AutoCloseable 
         temperature: Float = 0.7f,
         topK: Int = 40,
         seed: Long = 1234L,
-    ): String = callLock.synchronized {
+    ): String = synchronized(callLock) {
         val h = begin()
         try {
             NativeEngine.ggufGenerate(h, prompt, maxTokens, temperature, topK, seed)
@@ -49,21 +60,15 @@ class GgufSession private constructor(private var handle: Long) : AutoCloseable 
         }
     }
 
-    fun stats(): Stats = callLock.synchronized {
+    fun stats(): Stats = synchronized(callLock) {
         val h = begin()
         try {
-            val raw = NativeEngine.ggufStats(h) ?: return Stats(0, 0, 0.0)
-            Stats(raw[0].toInt(), raw[1].toInt(), raw.getOrElse(2) { 0.0 })
-        } finally {
-            end()
-        }
-    }
-
-    private inline fun <T> withHandle(block: (Long) -> T): T? = callLock.synchronized {
-        if (synchronized(stateLock) { handle == 0L }) return null
-        val h = begin()
-        try {
-            block(h)
+            val raw = NativeEngine.ggufStats(h)
+            if (raw == null) {
+                Stats(0, 0, 0.0)
+            } else {
+                Stats(raw[0].toInt(), raw[1].toInt(), raw.getOrElse(2) { 0.0 })
+            }
         } finally {
             end()
         }
