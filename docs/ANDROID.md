@@ -210,3 +210,36 @@ Workflow that this enables, all offline:
 3. Copy to the phone; `importModel` loads it into a live session.
 4. Quantise on device (`ModelsScreen` → *Quantise 8-bit*) and read the measured
    relative weight error, or re-validate to see the accuracy cost.
+
+## 0e. UI (0.3.0)
+
+One scroll container per screen, no exceptions. The 0.2.0 build crashed on device with
+`IllegalStateException` during measure (`DecorView.onMeasure` → `performTraversals`)
+because `TrainScreen` nested a `LazyColumn` inside `Modifier.verticalScroll` — a lazy list
+inside an unbounded scroll parent has an infinite max-height constraint and cannot be
+measured. Every screen now uses a single `verticalScroll` Column and plain loops; the
+model and experiment lists are `take(n)` over a `Column`, which is correct for the tens of
+items these screens ever hold. `grep -rn LazyColumn app/src/main/java` returns comments
+only, and that is the check to run before adding a list.
+
+Screens: Dashboard (device stats, engine self-test, previous-crash card, what this device
+can train), Train (five templates from NANO to ULTRA, corpus import, steps, live loss
+sparkline, tok/s and ETA, the saved model's own sample), Explore (checkpoint picker,
+temperature/length sliders, monospace output), Models (benchmark, checkpoints with
+quantise/export, GGUF download + header inspection, experiment history).
+
+Templates and their training state (weights + grads + two Adam moments, 16 B/param):
+
+| template | d | L | params | training state | steps |
+|---|---|---|---|---|---|
+| NANO | 32 | 1 | ~31k | ~0.5 MiB | 400 |
+| LUMEN LITE | 64 | 2 | ~137k | ~2.1 MiB | 1500 |
+| PRO | 128 | 4 | ~862k | ~13 MiB | 1000 |
+| MAX | 192 | 6 | ~2.8M | ~42 MiB | 600 |
+| ULTRA | 256 | 8 | ~6.5M | **~98 MiB** | 300 |
+
+ULTRA is the "100 MB" case the user asked for: ~6.5M parameters, ~103 MiB of float32
+training state, and hours of phone time. `kMaxParams` in the JNI bridge is 40M, so the cap
+is no longer what limits model size — RAM and patience are. The UI states the estimate and
+the device budget before you start, and `HardwareProfile` still halves the batch on a hot
+or low battery.

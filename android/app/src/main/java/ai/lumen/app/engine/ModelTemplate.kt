@@ -1,12 +1,12 @@
 package ai.lumen.app.engine
 
 /**
- * Ready-made architectures ("templates") for the model factory.
+ * Ready-made architectures for the model factory.
  *
- * Each template is a real LUMEN LITE configuration with a measured cost. The
- * numbers are not marketing: they come from `lumen bench` on the 2-vCPU
- * reference machine (see docs/HARDWARE.md) and are scaled down in the comment to
- * what a mid-range phone should expect (~2-3x slower).
+ * Parameter counts come from the engine's own formula (the same arithmetic as
+ * `LumenLiteConfig::approx_param_count`). Time estimates assume a mid-range
+ * phone on this engine's measured throughput (~2-3x slower than the 2-vCPU
+ * reference machine in docs/HARDWARE.md) and are labelled as estimates.
  */
 data class ModelTemplate(
     val id: String,
@@ -16,40 +16,67 @@ data class ModelTemplate(
     val blurb: String,
 ) {
     val params: Long get() = config.approxParams()
+
+    /** weights + grads + two Adam moments, float32, in MiB. */
     val trainMemMb: Double get() = config.trainingMemoryMb()
 
+    /** Rough wall-clock estimate for [recommendedSteps] on a phone. */
+    val estimateText: String
+        get() {
+            val tokens = recommendedSteps.toDouble() * 16 * 64
+            val tokPerSec = 137_000.0 / params.toDouble() * 1200.0  // calibrated on micro
+            val minutes = tokens / tokPerSec.coerceAtLeast(1.0) / 60.0
+            return when {
+                minutes < 1 -> "<1 min"
+                minutes < 90 -> "${minutes.toInt()} min"
+                else -> "${(minutes / 60).toInt()} h"
+            }
+        }
+
     companion object {
-        /** Tiny; converges in a minute. Use it to check the pipeline works. */
         val NANO = ModelTemplate(
             id = "nano",
-            name = "LUMEN NANO",
+            name = "NANO",
             config = LumenConfig(vocabSize = 512, dModel = 32, heads = 2, layers = 1, block = 64),
             recommendedSteps = 400,
-            blurb = "~31k params · trains in ≈1 min on a phone · rough but fast",
+            blurb = "Small and fast — the pipeline test. Converges in about a minute.",
         )
 
-        /**
-         * The default. This is the configuration behind every number in
-         * docs/EXPERIMENTS.md (2.34 nats on Shakespeare after 4,000 steps).
-         */
+        /** The configuration behind every number in docs/EXPERIMENTS.md. */
         val MICRO = ModelTemplate(
             id = "micro",
             name = "LUMEN LITE",
             config = LumenConfig(vocabSize = 512, dModel = 64, heads = 4, layers = 2, block = 64),
+            recommendedSteps = 1500,
+            blurb = "The reference model: 2.34 nats on Shakespeare after 4k steps.",
+        )
+
+        val PRO = ModelTemplate(
+            id = "pro",
+            name = "PRO",
+            config = LumenConfig(vocabSize = 512, dModel = 128, heads = 8, layers = 4, block = 64),
+            recommendedSteps = 1000,
+            blurb = "Deeper and wider. Noticeably better text, still phone-sized.",
+        )
+
+        val MAX = ModelTemplate(
+            id = "max",
+            name = "MAX",
+            config = LumenConfig(vocabSize = 512, dModel = 192, heads = 8, layers = 6, block = 64),
             recommendedSteps = 600,
-            blurb = "~137k params · trains in ≈10 min on a phone · the reference model",
+            blurb = "2.8M parameters, ~44 MiB of training state. Use a charger.",
         )
 
-        /** Wider and deeper; better text, noticeably slower on a phone. */
-        val BASE = ModelTemplate(
-            id = "base",
-            name = "LUMEN BASE",
-            config = LumenConfig(vocabSize = 512, dModel = 96, heads = 4, layers = 3, block = 64),
-            recommendedSteps = 400,
-            blurb = "~391k params · trains in ≈40 min on a phone · best quality here",
+        /** Crosses 100 MiB of training state — the 'big model' option. */
+        val ULTRA = ModelTemplate(
+            id = "ultra",
+            name = "ULTRA",
+            config = LumenConfig(vocabSize = 512, dModel = 256, heads = 8, layers = 8, block = 64),
+            recommendedSteps = 300,
+            blurb = "6.5M parameters, ~103 MiB of training state. Hours, not minutes.",
         )
 
-        val ALL = listOf(NANO, MICRO, BASE)
+        val ALL = listOf(NANO, MICRO, PRO, MAX, ULTRA)
         fun byId(id: String): ModelTemplate = ALL.firstOrNull { it.id == id } ?: MICRO
     }
 }

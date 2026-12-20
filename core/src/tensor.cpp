@@ -3,6 +3,8 @@
 
 #include <algorithm>
 
+#include "lumen/parallel.h"
+
 namespace lumen {
 namespace {
 
@@ -33,15 +35,26 @@ void matmul_accum(const Tensor& A, const Tensor& B, Tensor& C) {
               "matmul_accum output shape mismatch");
   // i-k-j ordering: B's row k is streamed contiguously and C's row i stays
   // in cache across the k loop. Measured ~2.3x faster than i-j-k here.
-  for (int i = 0; i < M; ++i) {
-    float* crow = C.row(i);
-    const float* arow = A.row(i);
-    for (int k = 0; k < K; ++k) {
-      const float a = arow[k];
-      if (a == 0.0f) continue;
-      const float* brow = B.row(k);
-      for (int j = 0; j < N; ++j) crow[j] += a * brow[j];
+  //
+  // Output rows are independent, so they are split across threads when the job
+  // is big enough; the accumulation *inside* a row is untouched, which is why
+  // multithreaded results are bit-identical (test: matmul_threads_are_exact).
+  auto rows = [&](int begin, int end) {
+    for (int i = begin; i < end; ++i) {
+      float* crow = C.row(i);
+      const float* arow = A.row(i);
+      for (int k = 0; k < K; ++k) {
+        const float a = arow[k];
+        if (a == 0.0f) continue;
+        const float* brow = B.row(k);
+        for (int j = 0; j < N; ++j) crow[j] += a * brow[j];
+      }
     }
+  };
+  if (parallel_worth_it(M, static_cast<double>(M) * K * N)) {
+    parallel_for(M, rows);
+  } else {
+    rows(0, M);
   }
 }
 
@@ -59,15 +72,22 @@ void matmul_nt_accum(const Tensor& A, const Tensor& B, Tensor& C) {
   LUMEN_CHECK(B.cols() == K, "matmul_nt_accum contracted dimension mismatch");
   LUMEN_CHECK(C.rank() == 2 && C.rows() == M && C.cols() == N,
               "matmul_nt_accum output shape mismatch");
-  for (int i = 0; i < M; ++i) {
-    const float* a = A.row(i);
-    float* c = C.row(i);
-    for (int j = 0; j < N; ++j) {
-      const float* b = B.row(j);
-      double acc = 0.0;
-      for (int k = 0; k < K; ++k) acc += static_cast<double>(a[k]) * b[k];
-      c[j] += static_cast<float>(acc);
+  auto rows = [&](int begin, int end) {
+    for (int i = begin; i < end; ++i) {
+      const float* a = A.row(i);
+      float* c = C.row(i);
+      for (int j = 0; j < N; ++j) {
+        const float* b = B.row(j);
+        double acc = 0.0;
+        for (int k = 0; k < K; ++k) acc += static_cast<double>(a[k]) * b[k];
+        c[j] += static_cast<float>(acc);
+      }
     }
+  };
+  if (parallel_worth_it(M, static_cast<double>(M) * N * K)) {
+    parallel_for(M, rows);
+  } else {
+    rows(0, M);
   }
 }
 
@@ -85,15 +105,23 @@ void matmul_tn_accum(const Tensor& A, const Tensor& B, Tensor& C) {
   LUMEN_CHECK(B.rows() == K, "matmul_tn_accum contracted dimension mismatch");
   LUMEN_CHECK(C.rank() == 2 && C.rows() == M && C.cols() == N,
               "matmul_tn_accum output shape mismatch");
-  for (int k = 0; k < K; ++k) {
-    const float* a = A.row(k);
-    const float* b = B.row(k);
-    for (int i = 0; i < M; ++i) {
-      const float av = a[i];
-      if (av == 0.0f) continue;
+  // Parallelise over output rows i (each row is only ever touched by its owner);
+  // the k loop stays serial so the summation order is unchanged.
+  auto rows = [&](int begin, int end) {
+    for (int i = begin; i < end; ++i) {
       float* c = C.row(i);
-      for (int j = 0; j < N; ++j) c[j] += av * b[j];
+      for (int k = 0; k < K; ++k) {
+        const float av = A.at(k, i);
+        if (av == 0.0f) continue;
+        const float* b = B.row(k);
+        for (int j = 0; j < N; ++j) c[j] += av * b[j];
+      }
     }
+  };
+  if (parallel_worth_it(M, static_cast<double>(M) * N * K)) {
+    parallel_for(M, rows);
+  } else {
+    rows(0, M);
   }
 }
 

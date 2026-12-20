@@ -30,8 +30,10 @@ that do *not* work yet.
 | Cognitive modules: memory, retrieval, rule engine, calibration | **works as measured mechanisms** | `test_cognition.cpp`; the retrieval experiment returns a *negative* result, reported as such |
 | Single-file portable model package (`.lumenpkg`) | **works** | bit-exact round-trip, 0.53 MiB; `package_roundtrip_preserves_logits` |
 | Foreground training service on Android | **compiles; runs on a device** (user-reported) | built into the APK by CI; the app now self-tests the engine and records crashes |
-| Bundled training data + model templates | **works** | 1.1 MB Shakespeare in assets; NANO / LUMEN LITE / BASE presets |
-| GPU backend, int8×int8 kernels, RoPE, multi-threading | **not implemented** | ROADMAP phases 6/10 |
+| Bundled training data + five model templates | **works** | 1.1 MB Shakespeare in assets; NANO / LUMEN LITE / PRO / MAX / ULTRA (up to 6.5M params, ~98 MiB of training state) |
+| Row-parallel matmul (multithreaded training) | **works, bit-identical to serial** | ×1.90 on matmul 128³, ×1.26–1.55 training on this 2-vCPU box; `matmul_threads_are_bit_identical` |
+| GGUF sample download + header inspection (SmolLM2-135M Q2_K) | **downloads and parses; running it is not implemented** | `GgufDownloader.kt`, Models tab; ROADMAP phase 12 explains why |
+| GPU backend, int8×int8 kernels, RoPE, CUDA | **not implemented** | ROADMAP phase 10 |
 | Any claim of "understanding", "reasoning", or AGI | **no** | the model is a 137k-parameter next-token predictor |
 
 Baseline numbers from the demo run (Shakespeare, 1.1 MB, vocabulary 512): a

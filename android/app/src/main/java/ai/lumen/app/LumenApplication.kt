@@ -21,6 +21,13 @@ class LumenApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // Give the engine its worker threads once, leaving a core for the UI.
+        runCatching {
+            ai.lumen.app.engine.NativeEngine.setThreads(
+                (Runtime.getRuntime().availableProcessors() - 1).coerceAtLeast(1),
+            )
+        }
+
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, error ->
             runCatching { writeCrash(this, thread.name, error) }

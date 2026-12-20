@@ -5,10 +5,15 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -23,6 +28,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import ai.lumen.app.data.ExperimentStore
 import ai.lumen.app.engine.BenchResult
+import ai.lumen.app.engine.GgufDownloader
 import ai.lumen.app.engine.LumenConfig
 import ai.lumen.app.engine.LumenSession
 import kotlinx.coroutines.Dispatchers
@@ -34,8 +40,12 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * Model manager: checkpoint files on disk, experiment history from SQLite, and
- * an on-device benchmark that measures the engine rather than quoting specs.
+ * Model manager: checkpoints, post-training actions, benchmarks, the optional
+ * GGUF sample download, and experiment history.
+ *
+ * Layout note: one `verticalScroll` Column and **no** LazyColumn anywhere — a
+ * lazy list nested in a scrollable parent throws during measure and was the
+ * device crash this screen previously risked.
  */
 @Composable
 fun ModelsScreen(modifier: Modifier = Modifier) {
@@ -46,60 +56,85 @@ fun ModelsScreen(modifier: Modifier = Modifier) {
     var busy by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf<File?>(null) }
     var note by remember { mutableStateOf("") }
+    var modelFiles by remember { mutableStateOf(listFiles(context)) }
+    var ggufFiles by remember {
+        mutableStateOf(GgufDownloader.modelsDir(context).listFiles()?.toList() ?: emptyList())
+    }
+    var downloading by remember { mutableStateOf(false) }
+    var downloadProgress by remember { mutableStateOf(0f) }
+    var downloadNote by remember { mutableStateOf("") }
 
     val experiments = remember { store.recentExperiments() }
-    val files = remember {
-        context.filesDir.listFiles()
-            ?.filter { it.name.endsWith(".lumen") }
-            ?.sortedByDescending { it.lastModified() }
-            ?: emptyList()
-    }
     val fmt = remember { SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US) }
 
-    Column(modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(
+        modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp)
+            .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
         Text("Models & experiments", style = MaterialTheme.typography.titleLarge)
 
-        Button(
-            enabled = !busy,
-            onClick = {
-                busy = true
-                scope.launch {
-                    bench = withContext(Dispatchers.Default) {
-                        val session = LumenSession(LumenConfig())
-                        try {
-                            session.bench(128, 3)
-                        } finally {
-                            session.close()
+        // ---------------------------------------------------------- benchmark
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Engine benchmark", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    "Measured on this device, not quoted from a spec sheet.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Button(
+                    enabled = !busy,
+                    onClick = {
+                        busy = true
+                        scope.launch {
+                            bench = withContext(Dispatchers.Default) {
+                                val session = LumenSession(LumenConfig())
+                                try {
+                                    session.bench(128, 3)
+                                } finally {
+                                    session.close()
+                                }
+                            }
+                            busy = false
                         }
-                    }
-                    busy = false
-                }
-            },
-        ) { Text(if (busy) "Benchmarking..." else "Benchmark this device") }
-
-        bench?.let { b ->
-            Text(
-                "matmul 128^3: %.2f ms (%.2f GFLOP/s)\n".format(b.matmulMs, b.matmulGflops) +
-                    "forward: %.2f ms (%.0f tok/s)\n".format(b.forwardMs, b.tokensPerSecond) +
-                    "training memory: %.2f MiB | RSS %.1f MiB".format(b.trainingMemMb, b.rssMb),
-                style = MaterialTheme.typography.bodySmall,
-            )
-        }
-
-        Text("Checkpoints", style = MaterialTheme.typography.titleSmall)
-        if (files.isEmpty()) {
-            Text("None yet — train a model first.", style = MaterialTheme.typography.bodySmall)
-        }
-        LazyColumn(modifier = Modifier.weight(0.45f)) {
-            items(files) { f ->
-                Column(
-                    modifier = Modifier
-                        .padding(vertical = 4.dp)
-                        .clickable { selected = f },
-                ) {
-                    Text(f.name, style = MaterialTheme.typography.bodyMedium)
+                    },
+                ) { Text(if (busy) "Benchmarking…" else "Run benchmark") }
+                bench?.let { b ->
                     Text(
-                        "%.2f MiB · %s".format(f.length() / 1048576.0, fmt.format(Date(f.lastModified()))),
+                        "matmul 128³: %.2f ms (%.2f GFLOP/s)".format(b.matmulMs, b.matmulGflops),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Text(
+                        "forward: %.2f ms (%.0f tok/s) · train mem %.2f MiB · RSS %.1f MiB"
+                            .format(b.forwardMs, b.tokensPerSecond, b.trainingMemMb, b.rssMb),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
+        }
+
+        // -------------------------------------------------------- checkpoints
+        Text("Checkpoints (${modelFiles.size})", style = MaterialTheme.typography.titleMedium)
+        if (modelFiles.isEmpty()) {
+            Text("None yet — train a model on the Train tab.",
+                 style = MaterialTheme.typography.bodySmall)
+        }
+        modelFiles.take(12).forEach { f ->
+            val isSelected = selected?.absolutePath == f.absolutePath
+            Card(
+                Modifier.fillMaxWidth().clickable { selected = if (isSelected) null else f },
+                colors = CardDefaults.cardColors(
+                    containerColor = if (isSelected) MaterialTheme.colorScheme.primaryContainer
+                    else MaterialTheme.colorScheme.surface,
+                ),
+            ) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(f.name, style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        "%.2f MiB · %s".format(
+                            f.length() / 1048576.0, fmt.format(Date(f.lastModified())),
+                        ),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -107,8 +142,6 @@ fun ModelsScreen(modifier: Modifier = Modifier) {
             }
         }
 
-        // Post-training actions on the selected checkpoint. Quantisation and
-        // packaging both run on the native model, off the main thread.
         selected?.let { file ->
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(
@@ -126,9 +159,8 @@ fun ModelsScreen(modifier: Modifier = Modifier) {
                                 }
                             }
                             note = report?.let {
-                                "8-bit: %.5f mean relative weight error · %.2f → %.2f MiB".format(
-                                    it.meanRelError, it.f32Mb, it.int8Mb,
-                                )
+                                "8-bit: %.5f mean relative weight error · %.2f → %.2f MiB"
+                                    .format(it.meanRelError, it.f32Mb, it.int8Mb)
                             } ?: "quantisation failed (is this a LUMEN checkpoint?)"
                             busy = false
                         }
@@ -150,31 +182,126 @@ fun ModelsScreen(modifier: Modifier = Modifier) {
                                 }
                             }
                             note = if (bytes > 0) {
-                                "exported ${out.name} (%.2f MiB, single file)".format(bytes / 1048576.0)
-                            } else {
-                                "export failed"
-                            }
+                                "exported ${out.name} (%.2f MiB, single file)"
+                                    .format(bytes / 1048576.0)
+                            } else "export failed"
                             busy = false
                         }
                     },
                 ) { Text("Export package") }
             }
-            if (note.isNotEmpty()) {
-                Text(note, style = MaterialTheme.typography.bodySmall)
+        }
+        if (note.isNotEmpty()) {
+            Text(note, style = MaterialTheme.typography.bodySmall)
+        }
+
+        // -------------------------------------------------------- GGUF sample
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Sample model download", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    "SmolLM2-135M-Instruct, Q2_K quantisation (~90 MiB) from Hugging Face.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    GgufDownloader.SAMPLE_URL,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (downloading) {
+                    LinearProgressIndicator(
+                        progress = { downloadProgress },
+                        modifier = Modifier.fillMaxWidth().height(6.dp),
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        enabled = !downloading,
+                        onClick = {
+                            downloading = true
+                            downloadNote = ""
+                            downloadProgress = 0f
+                            scope.launch {
+                                runCatching {
+                                    val file = GgufDownloader.download(context) { seen, total ->
+                                        if (total != null && total > 0) {
+                                            downloadProgress = seen.toFloat() / total
+                                        }
+                                    }
+                                    val header = GgufDownloader.inspect(file)
+                                    downloadNote = buildString {
+                                        append("downloaded ${"%.1f".format(file.length() / 1048576.0)} MiB")
+                                        append(" · GGUF v${header.version}")
+                                        append(" · ${header.architecture ?: "?"}")
+                                        append(" · ${header.tensorCount} tensors")
+                                        append(" · ${header.quantisation}")
+                                        append(" · read ${header.tensorsWithDims} tensor headers")
+                                        header.name?.let { append("\n${it}") }
+                                    }
+                                    ggufFiles = GgufDownloader.modelsDir(context).listFiles()?.toList()
+                                        ?: emptyList()
+                                }.onFailure {
+                                    downloadNote = "download failed: ${it.message}"
+                                }
+                                downloading = false
+                            }
+                        },
+                    ) { Text(if (downloading) "Downloading…" else "Download sample") }
+                    OutlinedButton(
+                        enabled = !downloading,
+                        onClick = {
+                            modelFiles = listFiles(context)
+                            ggufFiles = GgufDownloader.modelsDir(context).listFiles()?.toList()
+                                ?: emptyList()
+                        },
+                    ) { Text("Refresh") }
+                }
+                if (downloadNote.isNotEmpty()) {
+                    Text(downloadNote, style = MaterialTheme.typography.bodySmall)
+                }
+                ggufFiles.forEach { f ->
+                    Text(
+                        "on disk: ${f.name} (%.1f MiB)".format(f.length() / 1048576.0),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Text(
+                    "Running a GGUF model is not implemented yet: LUMEN executes float32 " +
+                        "LUMEN checkpoints, and GGUF uses a different, quantised tensor " +
+                        "format with the Llama architecture. This screen downloads, " +
+                        "verifies and reads the file so the importer has a real target — " +
+                        "see docs/ROADMAP.md, phase 12.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
 
-        Text("Experiment history", style = MaterialTheme.typography.titleSmall)
-        LazyColumn(modifier = Modifier.weight(0.4f)) {
-            items(experiments) { e ->
-                Column(modifier = Modifier.padding(vertical = 4.dp)) {
-                    Text(e.name, style = MaterialTheme.typography.bodyMedium)
+        // ------------------------------------------------------ experiment log
+        Text("Experiment history", style = MaterialTheme.typography.titleMedium)
+        if (experiments.isEmpty()) {
+            Text("No experiments recorded yet.", style = MaterialTheme.typography.bodySmall)
+        }
+        experiments.take(10).forEach { e ->
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(e.name, style = MaterialTheme.typography.titleSmall)
                     val best = e.bestVal?.let { "best val %.4f".format(it) } ?: "no validation"
-                    Text("${e.stepsDone} steps · $best",
-                         style = MaterialTheme.typography.bodySmall,
-                         color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(
+                        "${e.stepsDone} steps · $best",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
         }
     }
 }
+
+private fun listFiles(context: android.content.Context): List<File> =
+    context.filesDir.listFiles()
+        ?.filter { it.name.endsWith(".lumen") || it.name.endsWith(".lumenpkg") }
+        ?.sortedByDescending { it.lastModified() }
+        ?: emptyList()

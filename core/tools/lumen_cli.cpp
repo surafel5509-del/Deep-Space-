@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "lumen/bench.h"
+#include "lumen/parallel.h"
 #include "lumen/cognition.h"
 #include "lumen/dataset.h"
 #include "lumen/layers.h"
@@ -68,7 +69,7 @@ void print_usage() {
       "  lumen package --dir D --out F               export a .lumenpkg and verify it\n"
       "  lumen cognition --dir D                     memory / retrieval / calibration study\n"
       "  lumen package --dir D --out F               export a .lumenpkg and verify it\n"
-      "  lumen bench [--matmul N] [--iters K]        measured throughput on this machine\n");
+      "  lumen bench [--matmul N] [--iters K] [--threads T]  measured throughput\n");
 }
 
 int cmd_info() {
@@ -569,7 +570,22 @@ int cmd_package(const Args& a) {
 int cmd_bench(const Args& a) {
   const int msize = geti(a, "matmul", 128);
   const int iters = geti(a, "iters", 5);
-  std::printf("threads: %d | peak RSS %.1f MiB\n\n", hardware_threads(), peak_rss_mb());
+  const int requested = geti(a, "threads", -1);
+  if (requested > 0) set_num_threads(requested);
+  std::printf("threads: %d of %d cores | peak RSS %.1f MiB\n\n", num_threads(),
+              hardware_threads(), peak_rss_mb());
+
+  // Single-thread vs multi-thread on the same kernel: the honest way to report
+  // what parallelism bought, on this machine, right now.
+  {
+    set_num_threads(1);
+    const BenchRow one = bench_matmul(msize, std::max(2, iters));
+    set_num_threads(0);
+    const BenchRow many = bench_matmul(msize, std::max(2, iters));
+    std::printf("matmul %d^3, 1 thread    %8.2f ms  %7.3f GFLOP/s\n", msize, one.ms, one.gflops);
+    std::printf("matmul %d^3, %d threads   %8.2f ms  %7.3f GFLOP/s   speed-up x%.2f\n\n", msize,
+                num_threads(), many.ms, many.gflops, one.ms > 0 ? one.ms / many.ms : 0.0);
+  }
   BenchRow mm_row, micro_fwd, micro_train;  // kept for the optional JSON output
 
   for (int s : {64, msize}) {

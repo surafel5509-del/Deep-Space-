@@ -122,16 +122,39 @@ Limits are enforced twice: the Kotlin layer clamps to the device's profile, and 
 bridge re-checks (`kMaxParams`, `kMaxBatch=64`, `kMaxSeq=512`) because the boundary is not
 trusted.
 
-## 5. What would make this faster (in priority order)
+## 5. Parallelism (implemented)
+
+`core/src/parallel.cpp` splits matmul **output rows** across worker threads
+(`num_threads()` = `hardware_concurrency − 1`, so the UI thread keeps a core;
+`set_num_threads(1)` forces the serial path). Because only rows are partitioned and the
+accumulation order *inside* a row is untouched, results are **bit-identical** to the
+serial kernel — asserted by `matmul_threads_are_bit_identical` and
+`matmul_variants_are_bit_identical_across_threads`. Threads are only spawned when the job
+is worth it (`M·K·N ≥ 10⁶`); below that, thread creation costs more than the work.
+
+Measured on the reference 2-vCPU machine (`lumen bench --matmul 128 --iters 5`):
+
+| kernel / model | 1 thread | auto threads | speed-up |
+|---|---|---|---|
+| matmul 128³ | 1.30 ms (3.21 GFLOP/s) | 0.69 ms (6.12 GFLOP/s) | **×1.90** |
+| nano (31k params) | 11,824 tok/s | 13,578 tok/s | ×1.15 |
+| micro (137k params) | 2,787 tok/s | 3,499 tok/s | ×1.26 |
+| lite (391k params) | 892 tok/s | 1,387 tok/s | ×1.55 |
+
+The gain grows with model width, which is exactly where it is needed: bigger templates are
+the ones that used to be slow. On a phone with six or eight cores the same code should
+scale further; it has not been measured on such a device, and this document will say so
+until it is.
+
+## 6. What would make this faster (in priority order)
 
 1. **NEON/AVX vectorised matmul** with 4×4 register blocking — expect 2–4× on the dense
    path, no algorithmic change.
-2. **KV cache** — removes the `O(T²)` re-computation per generated token; the single
-   biggest inference win.
-3. **Multi-threading over rows** (`std::thread` pool sized to `hardware_concurrency`,
-   not OpenMP, to keep the NDK build simple) — up to ~1.8× on a 2-core phone.
-4. **int8×int8 → int32 kernels** so quantisation saves time, not just disk.
-5. **mmap'd checkpoint loading** so a 100 MB model does not need 100 MB of heap.
+2. **int8×int8 → int32 kernels** so quantisation saves time, not just disk.
+3. **mmap'd checkpoint loading** so a 100 MB model does not need 100 MB of heap.
+4. **A persistent thread pool** — the current implementation creates threads per call,
+   which is cheap above the work threshold but not free; a pool would remove the
+   remaining ~20–40 µs per large matmul.
 
 None of these change the maths, which is why the current implementation is kept as the
 reference that any optimised version must match numerically.

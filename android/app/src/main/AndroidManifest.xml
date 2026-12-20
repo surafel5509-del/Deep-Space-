@@ -1,13 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- LUMEN runs fully offline: no INTERNET permission is declared, by design. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Training is a long CPU-bound job: hold the CPU so the screen going off
          does not suspend it mid-run. Released as soon as the run ends. -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Only the optional sample-model download uses the network. Training,
+         inference and every other feature are fully offline. -->
+    <uses-permission android:name="android.permission.INTERNET" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
 
     <application

@@ -2,6 +2,8 @@
 // Tensor shape discipline and linear-algebra kernels, checked against
 // hand-computed values and against transposition identities.
 #include "lumen/tensor.h"
+#include "lumen/parallel.h"
+#include "lumen/rng.h"
 #include "test_framework.h"
 
 using namespace lumen;
@@ -121,4 +123,50 @@ TEST(tensor_dot_product_precision) {
   }
   Tensor c = matmul(a, b);
   CHECK_NEAR(c.at(0, 0), 4.096f, 5e-3);
+}
+
+namespace {
+Tensor random_matrix(int rows, int cols, Pcg32& rng) {
+  Tensor t({rows, cols});
+  for (size_t i = 0; i < t.data.size(); ++i) t.data[i] = rng.normal(0.0f, 1.0f);
+  return t;
+}
+double max_abs_diff(const Tensor& a, const Tensor& b) {
+  double d = 0.0;
+  for (size_t i = 0; i < a.data.size(); ++i)
+    d = std::max(d, std::abs(static_cast<double>(a.data[i] - b.data[i])));
+  return d;
+}
+}  // namespace
+
+// Multithreading must change speed and nothing else: output rows are
+// partitioned, so the floating-point accumulation inside each row is untouched.
+TEST(matmul_threads_are_bit_identical) {
+  Pcg32 rng(7, 1);
+  const Tensor A = random_matrix(96, 128, rng), B = random_matrix(128, 96, rng);
+  set_num_threads(1);
+  const Tensor single = matmul(A, B);
+  set_num_threads(4);
+  const Tensor multi = matmul(A, B);
+  set_num_threads(0);
+  const double d = max_abs_diff(single, multi);
+  CHECK(d == 0.0);
+  std::printf("      single-thread vs 4 threads: max |diff| = %.1e (bit-identical)\n", d);
+}
+
+TEST(matmul_variants_are_bit_identical_across_threads) {
+  Pcg32 rng(9, 1);
+  const Tensor A = random_matrix(64, 96, rng);
+  const Tensor Bt = random_matrix(80, 96, rng);    // for matmul_nt
+  const Tensor TnA = random_matrix(112, 64, rng);  // for matmul_tn
+  const Tensor TnB = random_matrix(112, 40, rng);
+  set_num_threads(1);
+  const Tensor nt1 = matmul_nt(A, Bt);
+  const Tensor tn1 = matmul_tn(TnA, TnB);
+  set_num_threads(3);
+  const Tensor nt3 = matmul_nt(A, Bt);
+  const Tensor tn3 = matmul_tn(TnA, TnB);
+  set_num_threads(0);
+  CHECK(max_abs_diff(nt1, nt3) == 0.0);
+  CHECK(max_abs_diff(tn1, tn3) == 0.0);
 }

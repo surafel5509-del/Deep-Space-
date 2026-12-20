@@ -112,3 +112,24 @@ automate.
 3. **Build the APK** on a machine with the Android SDK, run `lumen_tests` on-device via
    instrumentation, and record real phone throughput to replace the extrapolations in
    `docs/HARDWARE.md`.
+
+## Phase 12 — GGUF runtime (not started, deliberately)
+
+The app can download and inspect a GGUF checkpoint (Models tab): it fetches
+`SmolLM2-135M-Instruct.Q2_K.gguf`, verifies the `GGUF` magic, parses version, tensor and
+metadata counts, walks the metadata block for `general.architecture` / `general.name` /
+`general.file_type`, and reports what it found. That part is implemented and honest.
+
+Running it is a different problem and is **not** claimed:
+
+1. GGUF tensors are quantised (Q2_K mixes 2-bit quants with per-block scales and mins);
+   LUMEN stores float32. A dequantiser must reproduce llama.cpp's block layout exactly.
+2. SmolLM2 is a Llama-architecture model: RoPE, GQA (9 query / 3 key-value heads here),
+   SwiGLU, RMSNorm, a 49k-token BPE vocabulary. LUMEN LITE is a learned-position GPT
+   with a 512-token byte tokenizer. Sharing an engine means implementing both graphs.
+3. The honest acceptance test is parity with llama.cpp's logits on the same file, which
+   means porting the reference kernel rather than inventing one.
+
+Phase 12 order: dequantiser + unit tests against known blocks → Llama graph in `core/` →
+BPE tokenizer → logit parity test → wire into the app. Until all five exist, the Models
+tab says "not implemented" in the UI rather than failing at runtime.

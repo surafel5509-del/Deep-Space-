@@ -20,6 +20,7 @@ endif()
 add_library(lumen STATIC
   src/tensor.cpp
   src/ops.cpp
+  src/parallel.cpp
   src/layers.cpp
   src/optim.cpp
   src/tokenizer.cpp

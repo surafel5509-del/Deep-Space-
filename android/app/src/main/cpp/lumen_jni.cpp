@@ -30,6 +30,7 @@
 #include "lumen/layers.h"
 #include "lumen/optim.h"
 #include "lumen/quantize.h"
+#include "lumen/parallel.h"
 #include "lumen/serialize.h"
 #include "lumen/tokenizer.h"
 #include "lumen/trainer.h"
@@ -45,7 +46,10 @@ namespace {
 // Keep native allocations inside what a mid-range phone can survive. The Kotlin
 // side asks for a profile first and clamps its request to these limits; the
 // engine enforces them again because the JNI boundary is not trusted.
-constexpr i64 kMaxParams = 6'000'000;      // ~96 MiB weights+grads+adam
+// 40M parameters ~ 640 MiB of training state (16 bytes/param). The cap is a
+// guard against a typo allocating the phone to death, not a target: the
+// templates top out at 6.5M (~103 MiB).
+constexpr i64 kMaxParams = 40'000'000;
 constexpr int kMaxBatch = 64;
 constexpr int kMaxSeq = 512;
 
@@ -124,6 +128,13 @@ Java_ai_lumen_app_engine_NativeEngine_version(JNIEnv* env, jclass) {
 JNIEXPORT jstring JNICALL
 Java_ai_lumen_app_engine_NativeEngine_lastError(JNIEnv* env, jclass) {
   return env->NewStringUTF(get_error().c_str());
+}
+
+// ------------------------------------------------------------------ threads
+// Called once at startup: leave one core for the UI thread.
+JNIEXPORT void JNICALL
+Java_ai_lumen_app_engine_NativeEngine_setThreads(JNIEnv*, jclass, jint n) {
+  set_num_threads(n <= 0 ? 0 : static_cast<int>(n));
 }
 
 // ---------------------------------------------------------------- lifecycle

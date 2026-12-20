@@ -15,6 +15,9 @@ object NativeEngine {
 
     external fun version(): String
 
+    /** Worker threads for the matmuls; <= 0 restores the automatic choice. */
+    external fun setThreads(n: Int)
+
     /**
      * Message from the last native failure, or "" if the last call succeeded.
      * The C++ side never lets an exception cross the boundary (an uncaught one
