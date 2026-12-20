@@ -67,31 +67,7 @@ object GgufDownloader {
         val target = File(modelsDir(context), name)
         val partial = File(modelsDir(context), "$name.part")
 
-        var current = URL(url)
-        var connection: HttpURLConnection
-        var redirects = 0
-        while (true) {
-            connection = (current.openConnection() as HttpURLConnection).apply {
-                instanceFollowRedirects = true
-                connectTimeout = 20_000
-                readTimeout = 30_000
-                setRequestProperty("User-Agent", "LUMEN-AI/1.0 (Android)")
-            }
-            val code = connection.responseCode
-            if (code in 300..399 && redirects < 5) {
-                val next = connection.getHeaderField("Location") ?: break
-                current = URL(current, next)
-                connection.disconnect()
-                redirects++
-                continue
-            }
-            if (code !in 200..299) {
-                connection.disconnect()
-                throw IllegalStateException("HTTP $code from ${current.host}")
-            }
-            break
-        }
-
+        val connection = openFollowing(url)
         val total = connection.contentLengthLong.takeIf { it > 0 }
         var seen = 0L
         try {
@@ -120,6 +96,33 @@ object GgufDownloader {
         target
     }
 
+    /** Opens [url], following up to five redirects (Hugging Face redirects to a CDN). */
+    private fun openFollowing(url: String): HttpURLConnection {
+        var current = URL(url)
+        repeat(6) {
+            val connection = (current.openConnection() as HttpURLConnection).apply {
+                instanceFollowRedirects = true
+                connectTimeout = 20_000
+                readTimeout = 30_000
+                setRequestProperty("User-Agent", "LUMEN-AI/1.0 (Android)")
+            }
+            val code = connection.responseCode
+            if (code in 300..399) {
+                val next = connection.getHeaderField("Location")
+                connection.disconnect()
+                if (next.isNullOrEmpty()) throw IllegalStateException("redirect without a Location")
+                current = URL(current, next)
+            } else {
+                if (code !in 200..299) {
+                    connection.disconnect()
+                    throw IllegalStateException("HTTP $code from ${current.host}")
+                }
+                return connection
+            }
+        }
+        throw IllegalStateException("too many redirects")
+    }
+
     /**
      * Parses the first few hundred bytes of a GGUF file: magic, version, tensor
      * and metadata counts, then walks the metadata block for the architecture,
@@ -128,7 +131,9 @@ object GgufDownloader {
      */
     fun inspect(file: File): Header = RandomAccessFile(file, "r").use { raf ->
         val magic = ByteArray(4).also { raf.readFully(it) }
-        require(String(magic) == "GGUF") { "not a GGUF file (magic ${String(magic)})" }
+        require(String(magic, Charsets.UTF_8) == "GGUF") {
+            "not a GGUF file (magic ${String(magic, Charsets.UTF_8)})"
+        }
         val version = readU32(raf)
         require(version >= 1 && version <= 3) { "unsupported GGUF version $version" }
         // v1 stored 32-bit counts, v2+ widened them to 64-bit.

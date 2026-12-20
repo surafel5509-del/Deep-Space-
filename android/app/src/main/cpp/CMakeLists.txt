@@ -26,6 +26,7 @@ add_library(lumen SHARED
   ${ENGINE}/src/bench.cpp
   ${ENGINE}/src/inference.cpp
   ${ENGINE}/src/cognition.cpp
+  ${ENGINE}/src/parallel.cpp
 )
 
 target_include_directories(lumen PRIVATE ${ENGINE}/include)
