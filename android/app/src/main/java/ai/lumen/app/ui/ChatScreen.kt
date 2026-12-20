@@ -214,6 +214,16 @@ fun ChatScreen(modifier: Modifier = Modifier) {
                valueRange = 32f..256f)
         Slider(value = temperature, onValueChange = { temperature = it }, valueRange = 0.1f..1.2f)
 
+        Text(
+            if (maxTokens > 128) {
+                "A $maxTokens-token reply can take minutes on a phone; start smaller."
+            } else {
+                "Rough guide: expect a few tokens per second on a mid-range phone."
+            },
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+
         Button(
             enabled = !busy && input.isNotBlank(),
             onClick = {
