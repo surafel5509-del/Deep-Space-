@@ -236,9 +236,10 @@ Templates and their training state (weights + grads + two Adam moments, 16 B/par
 | LUMEN LITE | 64 | 2 | ~137k | ~2.1 MiB | 1500 |
 | PRO | 128 | 4 | ~862k | ~13 MiB | 1000 |
 | MAX | 192 | 6 | ~2.8M | ~42 MiB | 600 |
-| ULTRA | 256 | 8 | ~6.5M | **~98 MiB** | 300 |
+| ULTRA | 256 | 8 | 6,447,616 | **98.4 MiB = 103.2 MB** | 300 |
 
-ULTRA is the "100 MB" case the user asked for: ~6.5M parameters, ~103 MiB of float32
+ULTRA is the "100 MB" case: 6,447,616 parameters, 98.4 MiB (103.2 MB in decimal
+units) of float32
 training state, and hours of phone time. `kMaxParams` in the JNI bridge is 40M, so the cap
 is no longer what limits model size — RAM and patience are. The UI states the estimate and
 the device budget before you start, and `HardwareProfile` still halves the batch on a hot

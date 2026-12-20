@@ -73,7 +73,7 @@ data class ModelTemplate(
             name = "ULTRA",
             config = LumenConfig(vocabSize = 512, dModel = 256, heads = 8, layers = 8, block = 64),
             recommendedSteps = 300,
-            blurb = "6.5M parameters, ~103 MiB of training state. Hours, not minutes.",
+            blurb = "6.4M parameters, ~98 MiB (103 MB) of training state. Hours, not minutes.",
         )
 
         val ALL = listOf(NANO, MICRO, PRO, MAX, ULTRA)
