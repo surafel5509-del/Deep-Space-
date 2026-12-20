@@ -67,7 +67,8 @@ fun ChatScreen(modifier: Modifier = Modifier) {
     var chosenFile by remember { mutableStateOf<File?>(ggufFiles.firstOrNull()) }
     var contextTokens by remember { mutableIntStateOf(512) }
 
-    // A 90 MiB model should not outlive the screen.
+    // A 90 MiB model should not outlive the screen. GgufSession defers the free
+    // if a generation is still running, so leaving mid-answer cannot crash.
     DisposableEffect(Unit) {
         onDispose {
             session?.close()
