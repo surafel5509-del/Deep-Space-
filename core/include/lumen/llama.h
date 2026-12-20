@@ -72,12 +72,23 @@ class Gpt2Bpe {
 
 class LlamaModel {
  public:
-  /** Loads a GGUF checkpoint. Throws std::runtime_error with a readable reason. */
-  static LlamaModel load(const std::string& path);
+  /**
+   * Loads a GGUF checkpoint. Throws std::runtime_error with a readable reason.
+   *
+   * `n_ctx_hint` bounds the KV cache. 0 means "choose safely": the smaller of the
+   * model's training context and 512 positions. This matters on a phone — the KV
+   * cache for SmolLM2-135M is ~44 KiB per position per model, so using the
+   * training context (2048) would reserve 90 MiB on top of the 90 MiB of weights.
+   */
+  static LlamaModel load(const std::string& path, int n_ctx_hint = 0);
 
   const LlamaConfig& config() const { return cfg_; }
   const Gpt2Bpe& tokenizer() const { return tok_; }
   const GgufFile& file() const { return file_; }
+  /** Bytes of KV cache actually allocated, for the UI to report honestly. */
+  double kv_cache_mb() const {
+    return (k_cache_.size() + v_cache_.size()) * sizeof(float) / (1024.0 * 1024.0);
+  }
 
   void reset();
   /** Runs one token at `pos` and writes the full vocabulary logits. */

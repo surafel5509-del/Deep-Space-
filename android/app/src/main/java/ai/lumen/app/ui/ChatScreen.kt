@@ -12,6 +12,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -32,6 +33,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import ai.lumen.app.engine.GgufDownloader
 import ai.lumen.app.engine.GgufSession
+import ai.lumen.app.engine.HardwareProfile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -61,11 +63,9 @@ fun ChatScreen(modifier: Modifier = Modifier) {
     var stats by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
 
-    val ggufFiles = remember {
-        GgufDownloader.modelsDir(context).listFiles()
-            ?.sortedByDescending { it.lastModified() }
-            ?: emptyList()
-    }
+    val ggufFiles = remember { GgufDownloader.localModels(context) }
+    var chosenFile by remember { mutableStateOf<File?>(ggufFiles.firstOrNull()) }
+    var contextTokens by remember { mutableIntStateOf(512) }
 
     // A 90 MiB model should not outlive the screen.
     DisposableEffect(Unit) {
@@ -77,13 +77,24 @@ fun ChatScreen(modifier: Modifier = Modifier) {
 
     fun ensureLoaded(): GgufSession? {
         session?.let { return it }
-        val file = loadedFile ?: ggufFiles.firstOrNull()
+        val file = chosenFile ?: ggufFiles.firstOrNull()
         if (file == null) {
-            error = "No GGUF file yet — download the sample on the Models tab first."
+            error = "No GGUF file yet — download or import one on the Models tab first."
             return null
         }
-        return runCatching { GgufSession.open(file) }
-            .onFailure { error = it.message }
+        // Refuse before the allocator does: weights + KV cache must fit in free RAM
+        // with headroom for the rest of the app. A refusal here is a message; an
+        // allocation failure inside the engine is an OOM kill on some devices.
+        val neededMb = file.length() / 1048576 + contextTokens / 12 + 64
+        val freeMb = runCatching { HardwareProfile.read(context).availableRamMb }
+            .getOrDefault(Long.MAX_VALUE)
+        if (neededMb > freeMb) {
+            error = "Needs ~${neededMb} MiB (model + KV cache) but only ${freeMb} MiB is free. " +
+                "Close other apps, or reduce the context below."
+            return null
+        }
+        return runCatching { GgufSession.open(file, contextTokens) }
+            .onFailure { error = "could not load ${file.name}: ${it.message}" }
             .getOrNull()
             ?.also {
                 session = it
@@ -128,6 +139,32 @@ fun ChatScreen(modifier: Modifier = Modifier) {
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
+                if (ggufFiles.size > 1) {
+                    Text("Model", style = MaterialTheme.typography.labelSmall)
+                    ggufFiles.take(5).forEach { f ->
+                        FilterChip(
+                            selected = (chosenFile ?: ggufFiles.first()).absolutePath == f.absolutePath,
+                            enabled = !busy,
+                            onClick = { chosenFile = f },
+                            label = { Text(f.name, style = MaterialTheme.typography.labelSmall) },
+                        )
+                    }
+                }
+                Text(
+                    "Context: $contextTokens positions (≈${contextTokens / 12} MiB KV cache)",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(256, 512, 1024).forEach { n ->
+                        FilterChip(
+                            selected = contextTokens == n,
+                            enabled = !busy && session == null,
+                            onClick = { contextTokens = n },
+                            label = { Text("$n") },
+                        )
+                    }
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(
                         enabled = !busy && ggufFiles.isNotEmpty(),
@@ -135,11 +172,14 @@ fun ChatScreen(modifier: Modifier = Modifier) {
                             error = null
                             busy = true
                             scope.launch {
+                                val file = chosenFile ?: ggufFiles.first()
                                 status = withContext(Dispatchers.Default) {
-                                    val s = runCatching { GgufSession.open(ggufFiles.first()) }
-                                    s.fold(
-                                        onSuccess = { session = it; loadedFile = ggufFiles.first()
-                                            "loaded ${ggufFiles.first().name} · ${it.describe}" },
+                                    runCatching { GgufSession.open(file, contextTokens) }.fold(
+                                        onSuccess = {
+                                            session = it
+                                            loadedFile = file
+                                            "loaded ${file.name} · ${it.describe}"
+                                        },
                                         onFailure = { "load failed: ${it.message}" },
                                     )
                                 }
@@ -238,6 +278,7 @@ fun ChatScreen(modifier: Modifier = Modifier) {
                     val started = System.currentTimeMillis()
                     val result = withContext(Dispatchers.Default) {
                         runCatching {
+                            @Suppress("TooGenericExceptionCaught")
                             val text = s.generate(
                                 prompt = prompt(history.dropLast(1), message),
                                 maxTokens = maxTokens,

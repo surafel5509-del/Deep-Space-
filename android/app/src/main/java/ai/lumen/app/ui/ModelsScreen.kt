@@ -1,5 +1,10 @@
 package ai.lumen.app.ui
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -57,12 +62,46 @@ fun ModelsScreen(modifier: Modifier = Modifier) {
     var selected by remember { mutableStateOf<File?>(null) }
     var note by remember { mutableStateOf("") }
     var modelFiles by remember { mutableStateOf(listFiles(context)) }
-    var ggufFiles by remember {
-        mutableStateOf(GgufDownloader.modelsDir(context).listFiles()?.toList() ?: emptyList())
-    }
+    var ggufFiles by remember { mutableStateOf(GgufDownloader.localModels(context)) }
     var downloading by remember { mutableStateOf(false) }
-    var downloadProgress by remember { mutableStateOf(0f) }
+    var cancelFlag by remember { mutableStateOf(false) }
+    var progressBytes by remember { mutableStateOf(0L) }
+    var progressTotal by remember { mutableStateOf<Long?>(null) }
     var downloadNote by remember { mutableStateOf("") }
+    var urlText by remember { mutableStateOf(GgufDownloader.DEFAULT_URL) }
+    val importLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            downloading = true
+            cancelFlag = false
+            progressBytes = 0
+            progressTotal = null
+            downloadNote = "importing…"
+            scope.launch {
+                val result = withContext(Dispatchers.IO) {
+                    runCatching {
+                        GgufDownloader.importFrom(context, uri) { seen, total ->
+                            progressBytes = seen
+                            progressTotal = total
+                        }
+                    }
+                }
+                downloadNote = result.fold(
+                    onSuccess = { f ->
+                        val header = runCatching { GgufDownloader.inspect(f) }.getOrNull()
+                        "imported ${f.name} (%.1f MiB)%s".format(
+                            f.length() / 1048576.0,
+                            header?.let { " · ${it.summary()}" } ?: "",
+                        )
+                    },
+                    onFailure = { "import failed: ${it.message}" },
+                )
+                ggufFiles = GgufDownloader.localModels(context)
+                downloading = false
+            }
+        }
+    }
 
     val experiments = remember { store.recentExperiments() }
     val fmt = remember { SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US) }
@@ -195,24 +234,39 @@ fun ModelsScreen(modifier: Modifier = Modifier) {
             Text(note, style = MaterialTheme.typography.bodySmall)
         }
 
-        // -------------------------------------------------------- GGUF sample
+        // -------------------------------------------------------- GGUF models
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Sample model download", style = MaterialTheme.typography.titleSmall)
+                Text("GGUF models", style = MaterialTheme.typography.titleSmall)
                 Text(
-                    "SmolLM2-135M-Instruct, Q2_K quantisation (~90 MiB) from Hugging Face.",
+                    "SmolLM2-135M-Instruct, Q2_K (~90 MiB). Runs on-device in the Chat tab " +
+                        "through LUMEN's own engine — no llama.cpp, no cloud.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Text(
-                    GgufDownloader.SAMPLE_URL,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                OutlinedTextField(
+                    value = urlText,
+                    onValueChange = { urlText = it },
+                    label = { Text("Download URL (any Hugging Face GGUF link)") },
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = !downloading,
                 )
-                if (downloading) {
+                if (downloading || progressBytes > 0) {
+                    val total = progressTotal
+                    val fraction = if (total != null && total > 0) {
+                        (progressBytes.toFloat() / total).coerceIn(0f, 1f)
+                    } else 0f
                     LinearProgressIndicator(
-                        progress = { downloadProgress },
+                        progress = { fraction },
                         modifier = Modifier.fillMaxWidth().height(6.dp),
+                    )
+                    Text(
+                        if (total != null) {
+                            "%.1f of %.1f MiB".format(progressBytes / 1048576.0, total / 1048576.0)
+                        } else {
+                            "%.1f MiB".format(progressBytes / 1048576.0)
+                        },
+                        style = MaterialTheme.typography.labelSmall,
                     )
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -220,58 +274,120 @@ fun ModelsScreen(modifier: Modifier = Modifier) {
                         enabled = !downloading,
                         onClick = {
                             downloading = true
-                            downloadNote = ""
-                            downloadProgress = 0f
+                            cancelFlag = false
+                            progressBytes = 0
+                            progressTotal = null
+                            downloadNote = "resolving the file…"
                             scope.launch {
-                                runCatching {
-                                    val file = GgufDownloader.download(context) { seen, total ->
-                                        if (total != null && total > 0) {
-                                            downloadProgress = seen.toFloat() / total
+                                val attempts = mutableListOf<String>()
+                                val trimmed = urlText.trim()
+                                val sources = withContext(Dispatchers.IO) {
+                                    if (trimmed.isEmpty() || trimmed == GgufDownloader.DEFAULT_URL) {
+                                        GgufDownloader.candidateSources()
+                                    } else {
+                                        listOf(GgufDownloader.Source("your link", trimmed))
+                                    }
+                                }
+                                var done: File? = null
+                                for (source in sources) {
+                                    if (cancelFlag) break
+                                    downloadNote = "trying ${source.label}…"
+                                    val result = withContext(Dispatchers.IO) {
+                                        runCatching {
+                                            GgufDownloader.download(
+                                                context = context,
+                                                url = source.url,
+                                                onProgress = { seen, total ->
+                                                    progressBytes = seen
+                                                    progressTotal = total
+                                                },
+                                                isCancelled = { cancelFlag },
+                                            )
                                         }
                                     }
-                                    val header = GgufDownloader.inspect(file)
-                                    downloadNote = buildString {
-                                        append("downloaded ${"%.1f".format(file.length() / 1048576.0)} MiB")
-                                        append(" · GGUF v${header.version}")
-                                        append(" · ${header.architecture ?: "?"}")
-                                        append(" · ${header.tensorCount} tensors")
-                                        append(" · ${header.quantisation}")
-                                        append(" · read ${header.tensorsWithDims} tensor headers")
-                                        header.name?.let { append("\n${it}") }
+                                    result.fold(
+                                        onSuccess = { done = it },
+                                        onFailure = {
+                                            attempts += "${source.label}: ${it.message}"
+                                        },
+                                    )
+                                    if (done != null) break
+                                }
+                                downloadNote = if (done != null) {
+                                    val f = done!!
+                                    val header = withContext(Dispatchers.IO) {
+                                        runCatching { GgufDownloader.inspect(f) }.getOrNull()
                                     }
-                                    ggufFiles = GgufDownloader.modelsDir(context).listFiles()?.toList()
-                                        ?: emptyList()
-                                }.onFailure {
-                                    downloadNote = "download failed: ${it.message}"
+                                    buildString {
+                                        append("ready: ${f.name} (%.1f MiB)".format(f.length() / 1048576.0))
+                                        header?.let { append(" · ${it.summary()}") }
+                                        append("\nOpen the Chat tab to use it.")
+                                    }
+                                } else if (cancelFlag) {
+                                    "cancelled — the partial file is kept, press Download to resume"
+                                } else {
+                                    "download failed.\n" + attempts.joinToString("\n")
                                 }
                                 downloading = false
+                                ggufFiles = GgufDownloader.localModels(context)
                             }
                         },
                     ) { Text(if (downloading) "Downloading…" else "Download sample") }
-                    OutlinedButton(
-                        enabled = !downloading,
-                        onClick = {
-                            modelFiles = listFiles(context)
-                            ggufFiles = GgufDownloader.modelsDir(context).listFiles()?.toList()
-                                ?: emptyList()
-                        },
-                    ) { Text("Refresh") }
+
+                    if (downloading) {
+                        OutlinedButton(onClick = { cancelFlag = true }) { Text("Cancel") }
+                    } else {
+                        OutlinedButton(onClick = {
+                            runCatching { importLauncher.launch(arrayOf("*/*")) }
+                        }) { Text("Import file") }
+                    }
                 }
                 if (downloadNote.isNotEmpty()) {
                     Text(downloadNote, style = MaterialTheme.typography.bodySmall)
                 }
+
+                if (ggufFiles.isNotEmpty()) {
+                    Text("On this device", style = MaterialTheme.typography.labelLarge)
+                }
                 ggufFiles.forEach { f ->
-                    Text(
-                        "on disk: ${f.name} (%.1f MiB)".format(f.length() / 1048576.0),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    val header = remember(f.name, f.length()) {
+                        runCatching { GgufDownloader.inspect(f) }.getOrNull()
+                    }
+                    Card(
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        ),
+                    ) {
+                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(f.name, style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                "%.1f MiB · %s".format(
+                                    f.length() / 1048576.0,
+                                    header?.let { "${it.quantisation} · ${it.architecture ?: "?"}" }
+                                        ?: "not readable as GGUF",
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                TextButton(
+                                    onClick = {
+                                        if (GgufDownloader.delete(f)) {
+                                            ggufFiles = GgufDownloader.localModels(context)
+                                            downloadNote = "deleted ${f.name}"
+                                        } else {
+                                            downloadNote = "could not delete ${f.name}"
+                                        }
+                                    },
+                                ) { Text("Delete") }
+                            }
+                        }
+                    }
                 }
                 Text(
-                    "Once downloaded, open the Chat tab: LUMEN's own GGUF engine runs " +
-                        "Llama-architecture checkpoints (RMSNorm, RoPE, grouped-query " +
-                        "attention, SwiGLU, byte-level BPE) directly from the quantised " +
-                        "file — no llama.cpp, no network, no cloud.",
+                    "Only Llama-architecture GGUF files run today (SmolLM2, TinyLlama, " +
+                        "Llama-2/3). A file that fails to load reports the engine's reason " +
+                        "instead of crashing — see docs/GGUF.md.",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

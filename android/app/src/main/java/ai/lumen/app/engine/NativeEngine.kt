@@ -19,7 +19,7 @@ object NativeEngine {
     external fun setThreads(n: Int)
 
     // ---- GGUF (Llama architecture) -------------------------------------
-    external fun ggufOpen(path: String): Long
+    external fun ggufOpen(path: String, nCtx: Int): Long
     external fun ggufDescribe(handle: Long): String?
     external fun ggufGenerate(
         handle: Long, prompt: String, maxTokens: Int, temperature: Float, topK: Int, seed: Long,

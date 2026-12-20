@@ -42,9 +42,14 @@ class GgufSession private constructor(private var handle: Long) : AutoCloseable 
     }
 
     companion object {
-        /** Opens a GGUF file. Throws with the engine's reason if it cannot be used. */
-        fun open(file: File): GgufSession {
-            val handle = NativeEngine.ggufOpen(file.absolutePath)
+        /**
+         * Opens a GGUF file. Throws with the engine's reason if it cannot be used.
+         *
+         * [contextTokens] bounds the KV cache: 512 positions is ~22 MiB for
+         * SmolLM2-135M, 256 is half that and plenty for short answers.
+         */
+        fun open(file: File, contextTokens: Int = 512): GgufSession {
+            val handle = NativeEngine.ggufOpen(file.absolutePath, contextTokens)
             if (handle == 0L) {
                 error("could not load ${file.name}: ${NativeEngine.lastError()}")
             }

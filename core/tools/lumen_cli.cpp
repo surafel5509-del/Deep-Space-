@@ -72,7 +72,7 @@ void print_usage() {
       "  lumen cognition --dir D                     memory / retrieval / calibration study\n"
       "  lumen package --dir D --out F               export a .lumenpkg and verify it\n"
       "  lumen bench [--matmul N] [--iters K] [--threads T]  measured throughput\n"
-      "  lumen gguf --file M.gguf [--info] [--prompt T] [--tokens N]  run a GGUF checkpoint\n");
+      "  lumen gguf --file M.gguf [--info] [--ctx N] [--prompt T]  run a GGUF checkpoint\n");
 }
 
 int cmd_info() {
@@ -718,10 +718,12 @@ int cmd_gguf(const Args& a) {
   if (a.count("info") > 0 || a.count("prompt") == 0) return 0;
 
   std::printf("\nloading %s ...\n", path.c_str());
-  LlamaModel model = LlamaModel::load(path);
+  const int ctx_hint = geti(a, "ctx", 0);
+  LlamaModel model = LlamaModel::load(path, ctx_hint);
   const auto& cfg = model.config();
-  std::printf("loaded: %.1f MiB resident, %d layers, head_dim %d, rope theta %.0f\n",
-              f.file_bytes() / 1048576.0, cfg.n_layer, cfg.head_dim, cfg.rope_theta);
+  std::printf("loaded: %.1f MiB weights, %.1f MiB KV cache, %d layers, head_dim %d, ctx %d\n",
+              f.file_bytes() / 1048576.0, model.kv_cache_mb(), cfg.n_layer, cfg.head_dim,
+              cfg.n_ctx);
 
   const std::string prompt = get(a, "prompt", "Once upon a time");
   const int tokens = geti(a, "tokens", 64);

@@ -512,8 +512,18 @@ void GgufFile::parse() {
     tensors_.push_back(std::move(t));
   }
 
-  // Tensor data starts after the header, aligned to 32 bytes.
-  data_start_ = (pos + 31) & ~static_cast<size_t>(31);
+  // Tensor data starts after the header, aligned to general.alignment (32 in
+  // every llama.cpp writer, but the key is part of the format and some tools
+  // use 64). Reading it matters: a wrong data start silently shifts every weight.
+  uint64_t alignment = 32;
+  {
+    auto it = meta_.find("general.alignment");
+    if (it != meta_.end() && !it->second.ints.empty() && it->second.ints.front() > 0)
+      alignment = static_cast<uint64_t>(it->second.ints.front());
+    if (alignment == 0 || (alignment & (alignment - 1)) != 0)
+      throw std::runtime_error("GGUF general.alignment is not a power of two");
+  }
+  data_start_ = (pos + alignment - 1) / alignment * alignment;
   if (data_start_ > data_.size()) throw std::runtime_error("GGUF data section starts past EOF");
   for (const auto& t : tensors_) {
     if (data_start_ + t.offset + t.byte_size() > data_.size())

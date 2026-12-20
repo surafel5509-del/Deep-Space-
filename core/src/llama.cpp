@@ -221,7 +221,7 @@ std::string Gpt2Bpe::decode(const std::vector<int32_t>& ids) const {
 
 // -------------------------------------------------------------------- model
 
-LlamaModel LlamaModel::load(const std::string& path) {
+LlamaModel LlamaModel::load(const std::string& path, int n_ctx_hint) {
   LlamaModel m;
   m.file_ = GgufFile::open(path);
   const GgufFile& f = m.file_;
@@ -254,7 +254,14 @@ LlamaModel LlamaModel::load(const std::string& path) {
   m.tok_ = Gpt2Bpe::from_gguf(f);
   m.cfg_.bos = static_cast<int32_t>(f.get_int("tokenizer.ggml.bos_token_id", 1));
   m.cfg_.eos = static_cast<int32_t>(f.get_int("tokenizer.ggml.eos_token_id", 2));
-  m.cfg_.n_ctx = std::min(m.cfg_.n_ctx_train, 4096);
+  // Context policy: never more than the model was trained for, never more than
+  // the caller asked for, and never the full training context by default (that
+  // is where a phone runs out of memory). 512 positions is ~22 MiB of KV cache
+  // for SmolLM2-135M and is plenty for a chat turn.
+  {
+    const int cap = n_ctx_hint > 0 ? n_ctx_hint : 512;
+    m.cfg_.n_ctx = std::max(64, std::min(std::min(m.cfg_.n_ctx_train, cap), 8192));
+  }
 
   // Validate/collect the per-layer tensors up front: a missing tensor should be
   // a load error with its name, not a crash inside the first forward pass.
@@ -297,8 +304,17 @@ LlamaModel LlamaModel::load(const std::string& path) {
   m.ffn_out_.resize(n);
   m.logits_.resize(m.cfg_.n_vocab);
   const size_t per_layer = static_cast<size_t>(m.cfg_.n_ctx) * kv;
-  m.k_cache_.assign(per_layer * m.cfg_.n_layer, 0.0f);
-  m.v_cache_.assign(per_layer * m.cfg_.n_layer, 0.0f);
+  const double kv_mb = static_cast<double>(per_layer * m.cfg_.n_layer) * sizeof(float) * 2.0 /
+                       (1024.0 * 1024.0);
+  try {
+    m.k_cache_.assign(per_layer * m.cfg_.n_layer, 0.0f);
+    m.v_cache_.assign(per_layer * m.cfg_.n_layer, 0.0f);
+  } catch (const std::bad_alloc&) {
+    throw std::runtime_error(
+        "not enough memory for a " + std::to_string(m.cfg_.n_ctx) + "-token KV cache (" +
+        std::to_string(static_cast<int>(kv_mb)) + " MiB). Close other apps or load with a " +
+        "smaller context.");
+  }
 
   // Norm weights are tiny and used every token: dequantise once.
   for (const auto& t : f.tensors()) {

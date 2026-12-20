@@ -19,6 +19,12 @@ class GgufWriter {
  public:
   explicit GgufWriter(uint32_t version = 3) : version_(version) {}
 
+  /** Declares general.alignment and pads the data section to it. */
+  void set_alignment(uint32_t a) {
+    alignment_ = a;
+    add_u32("general.alignment", a);
+  }
+
   void add_u32(const std::string& key, uint32_t v) {
     kv_.push_back({key, 4, u32(v), {}, {}, {}});
   }
@@ -123,10 +129,10 @@ class GgufWriter {
       append_bytes(out, u64(offset));
       offset += (t.bytes.size() + 31) & ~static_cast<size_t>(31);
     }
-    while (out.size() % 32 != 0) out.push_back('\0');
+    while (out.size() % alignment_ != 0) out.push_back('\0');
     for (const auto& t : tensors_) {
       out.append(reinterpret_cast<const char*>(t.bytes.data()), t.bytes.size());
-      while (out.size() % 32 != 0) out.push_back('\0');
+      while (out.size() % alignment_ != 0) out.push_back('\0');
     }
     std::ofstream f(path, std::ios::binary);
     f.write(out.data(), static_cast<std::streamsize>(out.size()));
@@ -178,6 +184,7 @@ class GgufWriter {
   }
 
   uint32_t version_;
+  uint32_t alignment_ = 32;
   std::vector<Entry> kv_;
   std::vector<Tensor> tensors_;
 };

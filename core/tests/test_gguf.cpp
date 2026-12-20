@@ -370,3 +370,54 @@ TEST(bpe_tokenizer_encodes_and_decodes) {
   CHECK(with_special.back() == tok.find_special("<|end|>"));
   CHECK(tok.decode(with_special) == "he");  // control tokens are structural
 }
+
+TEST(gguf_honours_general_alignment) {
+  // Some writers pad the data section to 64 bytes. Assuming 32 would shift every
+  // weight by a constant offset and produce plausible-looking nonsense.
+  const TinyModel m = make_tiny_model(21);
+  lumen_test::GgufWriter w;
+  w.add_str("general.architecture", "llama");
+  w.set_alignment(64);
+  w.add_f32_tensor("w", {4, 2}, {0.5f, -1.5f, 2.5f, -3.5f, 4.5f, -5.5f, 6.5f, -7.5f});
+  const std::string path = temp_path("align64");
+  CHECK(w.write(path));
+
+  const GgufFile f = GgufFile::open(path);
+  CHECK(f.get_int("general.alignment") == 64);
+  const std::vector<float> out = f.dequantise(*f.find("w"));
+  CHECK(out.size() == 8);
+  CHECK_NEAR(out[0], 0.5, 0.0);
+  CHECK_NEAR(out[7], -7.5, 0.0);
+  (void)m;
+}
+
+TEST(llama_context_hint_bounds_the_cache) {
+  TinyModel m = make_tiny_model(23);
+  m.n_ctx = 512;  // a model that advertises a large training context
+  const std::string path = temp_path("ctx");
+  std::vector<std::string> tokens(static_cast<size_t>(m.n_vocab), "");
+  std::vector<int32_t> types(static_cast<size_t>(m.n_vocab), 1);
+  const auto table = lumen_test::byte_char_table();
+  for (int i = 0; i < m.n_vocab; ++i) tokens[static_cast<size_t>(i)] = table[static_cast<size_t>(i)];
+  types[1] = 3;
+  types[2] = 3;
+  write_tiny_gguf(m, path, tokens, types);
+
+  LlamaModel small = LlamaModel::load(path, 64);
+  CHECK(small.config().n_ctx == 64);
+  LlamaModel auto_model = LlamaModel::load(path);
+  CHECK(auto_model.config().n_ctx <= 512);
+  // The KV cache must be proportional to the requested context, not the model's.
+  CHECK(small.kv_cache_mb() < auto_model.kv_cache_mb() * 0.5);
+  CHECK(small.kv_cache_mb() > 0.0);
+
+  // A prompt longer than the window must be refused, not silently wrapped.
+  std::string long_prompt(600, 'a');
+  bool threw = false;
+  try {
+    small.generate(long_prompt, 4, 0.5f, 5, 1);
+  } catch (const std::exception&) {
+    threw = true;
+  }
+  CHECK(threw);
+}

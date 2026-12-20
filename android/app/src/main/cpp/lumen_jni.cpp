@@ -184,10 +184,36 @@ Java_ai_lumen_app_engine_NativeEngine_lastError(JNIEnv* env, jclass) {
 // afterwards, because a 135M Q2_K model is ~90 MiB of native memory.
 
 JNIEXPORT jlong JNICALL
-Java_ai_lumen_app_engine_NativeEngine_ggufOpen(JNIEnv* env, jclass, jstring path) {
+Java_ai_lumen_app_engine_NativeEngine_ggufOpen(JNIEnv* env, jclass, jstring path, jint n_ctx) {
   try {
-    auto* model = new lumen::LlamaModel(lumen::LlamaModel::load(jstr(env, path)));
+    const std::string p = jstr(env, path);
+    // Refuse absurd files before allocating anything: a phone cannot hold a
+    // multi-gigabyte checkpoint, and failing here is a message, not a crash.
+    std::ifstream probe(p, std::ios::binary | std::ios::ate);
+    if (!probe.good()) {
+      set_error("cannot open " + p);
+      return 0;
+    }
+    const auto size = static_cast<long long>(probe.tellg());
+    probe.close();
+    constexpr long long kMaxGgufBytes = 1'500LL * 1024 * 1024;
+    if (size <= 0) {
+      set_error("file is empty");
+      return 0;
+    }
+    if (size > kMaxGgufBytes) {
+      set_error("file is " + std::to_string(size / (1024 * 1024)) +
+                " MiB; this device build runs checkpoints up to 1536 MiB");
+      return 0;
+    }
+    auto* model = new lumen::LlamaModel(lumen::LlamaModel::load(p, static_cast<int>(n_ctx)));
     return reinterpret_cast<jlong>(model);
+  } catch (const std::bad_alloc&) {
+    set_error(
+        "not enough memory to load this model. Close other apps, or pick a smaller "
+        "quantisation (Q2_K / Q4_0).");
+    LOGE("ggufOpen: out of memory");
+    return 0;
   } catch (const std::exception& e) {
     set_error(e.what());
     LOGE("ggufOpen failed: %s", e.what());
@@ -206,8 +232,8 @@ Java_ai_lumen_app_engine_NativeEngine_ggufDescribe(JNIEnv* env, jclass, jlong h)
     const auto& c = m->config();
     std::ostringstream os;
     os << "llama · " << c.n_layer << " layers · d" << c.n_embd << " · " << c.n_head << " heads ("
-       << c.n_head_kv << " kv) · vocab " << c.n_vocab << " · ctx " << c.n_ctx << " · rope "
-       << static_cast<long long>(c.rope_theta);
+       << c.n_head_kv << " kv) · vocab " << c.n_vocab << " · ctx " << c.n_ctx << " · kv "
+       << static_cast<int>(m->kv_cache_mb()) << " MiB";
     return to_jstring(env, os.str());
   } catch (const std::exception& e) {
     set_error(e.what());

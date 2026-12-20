@@ -12,12 +12,21 @@ LUMEN has two model formats and two engines, on purpose:
 
 ## On the phone
 
-1. **Models → Sample model download → Download sample.** This fetches
-   `SmolLM2-135M-Instruct.Q2_K.gguf` (~90 MiB) from Hugging Face into the app's private
-   storage and prints what the GGUF header says (architecture, tensor count, quantisation).
+1. **Models → GGUF models → Download sample** (or **Import file**). The downloader asks the
+   Hugging Face API which files a repository actually contains, picks the best quantisation
+   for a phone (Q2_K → Q3_K_M → Q4_K_M …), and fetches it into private storage. It resumes
+   an interrupted transfer with a `Range` request, can be cancelled, and validates the
+   result (size + `GGUF` magic) before the engine ever sees it. If one repository has moved
+   or renamed the file it moves on to the next and reports every attempt. You can also paste
+   any Hugging Face GGUF URL, or import a file you already have (Downloads, Drive, USB) with
+   the system picker — that path works with no network at all.
 2. **Chat → Load model.** The weights are read into native memory once (~90 MiB) and stay
    there while the tab is open; leaving the tab frees them.
 3. Type a message. Output appears after generation completes, with measured tokens/s.
+   The context window is selectable (256 / 512 / 1024 positions) because the KV cache is
+   the second-largest allocation: 512 positions is ~22 MiB for this model. Before loading,
+   the app compares the requirement (weights + cache + headroom) with the device's free
+   RAM and refuses with a message rather than letting the allocator kill the process.
 
 Expect low single-digit tokens per second on a mid-range phone: every token is a full
 forward pass over 135M quantised weights, dequantised row by row as the matrix-vector

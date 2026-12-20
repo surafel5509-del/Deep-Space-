@@ -254,6 +254,19 @@ Flow: Models → "Download sample" (HTTP into `filesDir/gguf`, GGUF header inspe
 Chat → "Load model" (native `ggufOpen`, ~90 MiB resident) → message → `ggufGenerate` →
 answer + measured tokens/s → leaving the tab closes the model.
 
+Getting a file onto the device is deliberately forgiving, because it is where users hit
+walls: the downloader resolves a repository's real file list through the Hugging Face API
+instead of assuming a filename, falls back across three repositories, resumes with a
+`Range` request, supports cancel, and rejects anything whose size or `GGUF` magic does not
+check out (deleting the bad partial so the next attempt is clean). A local file can be
+imported through the system picker for fully offline use.
+
+Memory discipline: the KV cache is sized from a context hint (256/512/1024, default 512)
+rather than the model's training context — at SmolLM2-135M's 3 KV heads × 64 it costs
+~44 KiB per position per model, so the training context would have reserved 90 MiB on top
+of the 90 MiB of weights. Loading also checks free RAM first and refuses with a message;
+the native side maps `std::bad_alloc` to "pick a smaller quantisation" instead of dying.
+
 Engine facts worth knowing before judging the speed:
 
 * Weights stay quantised. Each matrix-vector product dequantises one row into a scratch
