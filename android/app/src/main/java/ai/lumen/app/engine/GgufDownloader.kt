@@ -99,6 +99,28 @@ object GgufDownloader {
 
     // ------------------------------------------------------------ discovery
 
+    /** GETs a small text/JSON document, with a size cap so a mis-typed URL cannot flood memory. */
+    private fun fetchText(url: String, limitBytes: Int = 4 shl 20): String {
+        val connection = openFollowing(url)
+        try {
+            val bytes = BufferedInputStream(connection.inputStream, 32 * 1024).use { input ->
+                val out = java.io.ByteArrayOutputStream()
+                val buffer = ByteArray(32 * 1024)
+                var total = 0
+                while (total < limitBytes) {
+                    val read = input.read(buffer)
+                    if (read <= 0) break
+                    out.write(buffer, 0, read)
+                    total += read
+                }
+                out.toByteArray()
+            }
+            return String(bytes, Charsets.UTF_8)
+        } finally {
+            connection.disconnect()
+        }
+    }
+
     /**
      * Files in a Hugging Face repository, from the public API. Parsed with a
      * string scan rather than a JSON library: the only field used is
@@ -400,7 +422,7 @@ object GgufDownloader {
             readString(raf)
             val nDims = readU32(raf)
             if (nDims > 8) throw IOException("tensor with too many dimensions")
-            raf.skipBytes(8L * nDims)
+            raf.skipBytes(8 * nDims.toInt())
             raf.skipBytes(12)  // ggml type (4) + offset (8)
             tensorsWithDims++
         }
