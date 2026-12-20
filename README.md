@@ -78,7 +78,7 @@ when it is unsure — AUROC 0.874 for "confidence predicts correctness".
 cmake -S core -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j
 
-./build/tests/lumen_tests            # 86 tests, 1113 assertions
+./build/tests/lumen_tests            # 95 tests, 1161 assertions
 gh run watch                         # same suite + APK build on GitHub Actions
 ./build/lumen_cli bench              # measured GFLOP/s on *this* machine
 ./build/lumen_cli tokenizer --corpus data/sample/tinyshakespeare.txt --vocab 512 --dir runs/micro
@@ -88,6 +88,11 @@ gh run watch                         # same suite + APK build on GitHub Actions
 ./build/lumen_cli quantize --dir runs/micro --bits 8   # measures the perplexity cost
 ./build/lumen_cli cognition --dir runs/micro           # memory / retrieval / calibration study
 ./build/lumen_cli package --dir runs/micro --out model.lumenpkg   # portable model
+
+# A GGUF checkpoint (Llama architecture, quantised): inspect it, then run it.
+./build/lumen_cli gguf --file SmolLM2-135M-Instruct.Q2_K.gguf --info
+./build/lumen_cli gguf --file SmolLM2-135M-Instruct.Q2_K.gguf --prompt "Name three colours:" \
+    --tokens 64 --temp 0.6
 
 python3 research/run_experiment.py --run runs/micro    # SVG curve + docs/EXPERIMENTS.md
 cd python && python3 -m pytest                          # reference + parity tests
